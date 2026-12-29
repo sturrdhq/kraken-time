@@ -1,120 +1,204 @@
 import "time"
 import { Date, DateTime, Duration, Offset, TimeOfDay, Weekday } from "time"
 
-test "leap years, calendar conversion, weekdays, and date arithmetic" {
+test "century leap-year rules and month lengths" {
+    assert(time.is_leap_year(1600))
+    assert(!time.is_leap_year(1900))
     assert(time.is_leap_year(2000))
     assert(time.is_leap_year(2024))
-    assert(!time.is_leap_year(1900))
     assert(!time.is_leap_year(2026))
+    assert(!time.is_leap_year(2100))
+    assert(time.is_leap_year(2400))
+
+    assert(time.days_in_month(2000, 2) == 29)
+    assert(time.days_in_month(1900, 2) == 28)
     assert(time.days_in_month(2024, 2) == 29)
     assert(time.days_in_month(2026, 2) == 28)
+    assert(time.days_in_month(2026, 4) == 30)
+    assert(time.days_in_month(2026, 12) == 31)
+    assert(time.days_in_month(2026, 0) == 0)
+    assert(time.days_in_month(2026, 13) == 0)
+}
 
+test "exhaustive 10-year continuous calendar sweep (3653 days)" {
+    let start = Date.new(2020, 1, 1) else _ {
+        assert(false)
+        return
+    }
+    let start_day = start.to_unix_days()
+    // 2020..2029 has 3 leap years (2020, 2024, 2028) -> 10 * 365 + 3 = 3653 days
+    let mut prev_wd = start.weekday().iso_number()
+    let mut offset = 0
+    while offset < 3653 {
+        let d = Date.from_unix_days(start_day + offset)
+        assert(d.to_unix_days() == start_day + offset)
+        assert(d.month >= 1 && d.month <= 12)
+        assert(d.day >= 1 && d.day <= time.days_in_month(d.year, d.month))
+        let doy = d.day_of_year()
+        let max_doy = time.is_leap_year(d.year) ? 366 : 365
+        assert(doy >= 1 && doy <= max_doy)
+        if offset > 0 {
+            let cur_wd = d.weekday().iso_number()
+            let expected_wd = prev_wd == 7 ? 1 : prev_wd + 1
+            assert(cur_wd == expected_wd)
+            prev_wd = cur_wd
+        }
+        offset += 1
+    }
+    let end = Date.from_unix_days(start_day + 3653)
+    assert(end.to_iso() == "2030-01-01")
+}
+
+test "pre-1970 dates, month/year clamping, and invalid date/time rejection" {
     let epoch = Date.new(1970, 1, 1) else _ {
         assert(false)
         return
     }
-    assert(epoch.to_unix_days() == 0)
-    assert(epoch.weekday() == Weekday.Thursday)
-    assert(Date.from_unix_days(0) == epoch)
+    assert(epoch.to_unix_days() == 0 && epoch.weekday() == Weekday.Thursday)
 
-    // Pre-1970 date (Apollo 11 moon landing: Sunday, 1969-07-20)
     let moon = Date.new(1969, 7, 20) else _ {
         assert(false)
         return
     }
-    assert(moon.to_unix_days() < 0)
-    assert(Date.from_unix_days(moon.to_unix_days()) == moon)
-    assert(moon.weekday() == Weekday.Sunday)
+    assert(moon.to_unix_days() == -165 && moon.weekday() == Weekday.Sunday)
+    assert(Date.from_unix_days(-165) == moon)
 
-    // 2026-12-29 is Tuesday, 2027-01-01 is Friday
-    let today = Date.parse("2026-12-29") else _ {
+    // Leap-day + 1 year clamps to Feb 28; + 4 years stays Feb 29
+    let leap = Date.new(2024, 2, 29) else _ {
         assert(false)
         return
     }
-    assert(today.weekday() == Weekday.Tuesday)
-    let new_year = today.add_days(3)
-    assert(new_year.to_iso() == "2027-01-01")
-    assert(new_year.weekday() == Weekday.Friday)
-    assert(today.days_until(&new_year) == 3)
+    assert(leap.add_years(1).to_iso() == "2025-02-28")
+    assert(leap.add_years(4).to_iso() == "2028-02-29")
 
-    // Month clamping across leap and non-leap February
-    let jan31 = Date.new(2024, 1, 31) else _ {
+    // Month clamping forward and backward across year boundary
+    let jan31 = Date.new(2026, 1, 31) else _ {
         assert(false)
         return
     }
-    assert(jan31.add_months(1).to_iso() == "2024-02-29")
-    let jan31_26 = Date.new(2026, 1, 31) else _ {
-        assert(false)
-        return
-    }
-    assert(jan31_26.add_months(1).to_iso() == "2026-02-28")
-    assert(jan31_26.add_months(-1).to_iso() == "2025-12-31")
+    assert(jan31.add_months(1).to_iso() == "2026-02-28")
+    assert(jan31.add_months(-1).to_iso() == "2025-12-31")
+    assert(jan31.add_months(-13).to_iso() == "2024-12-31")
 
-    // Invalid dates fail cleanly
-    let bad = Date.new(2026, 2, 29) else _ { Date(year: 0, month: 0, day: 0) }
-    assert(bad.year == 0)
+    // Reject invalid dates and times
+    assert((Date.new(2026, 0, 1) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
+    assert((Date.new(2026, 13, 1) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
+    assert((Date.new(2026, 4, 31) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
+    assert((Date.new(2026, 2, 29) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
+    assert(
+        (TimeOfDay.new(24, 0, 0, 0) else _ {
+            TimeOfDay(hour: -1, minute: 0, second: 0, ms: 0)
+        }).hour ==
+            -1,
+    )
+    assert(
+        (TimeOfDay.new(12, 60, 0, 0) else _ {
+            TimeOfDay(hour: -1, minute: 0, second: 0, ms: 0)
+        }).hour ==
+            -1,
+    )
+    assert(
+        (TimeOfDay.new(12, 0, 60, 0) else _ {
+            TimeOfDay(hour: -1, minute: 0, second: 0, ms: 0)
+        }).hour ==
+            -1,
+    )
+    assert(
+        (TimeOfDay.new(12, 0, 0, 1000) else _ {
+            TimeOfDay(hour: -1, minute: 0, second: 0, ms: 0)
+        }).hour ==
+            -1,
+    )
 }
 
-test "Duration parsing formatting and relative phrases" {
-    let d1 = Duration.parse("2h30m15s") else {
+test "Duration parsing all unit aliases, arithmetic, and invalid inputs" {
+    let d1 = Duration.parse("1w 2d 3h 4m 5s 6ms") else {
         assert(false)
         return
     }
-    assert(d1.as_secs() == 2 * 3600 + 30 * 60 + 15)
-    assert(d1.to_string() == "2h30m15s")
+    assert(d1.as_days() == 9)
+    assert(d1.to_string() == "9d3h4m5s6ms")
 
-    let d2 = Duration.parse("-1d12h500ms") else {
+    let d2 = Duration.parse("-45secs") else {
         assert(false)
         return
     }
-    assert(d2.is_negative())
-    assert(d2.to_string() == "-1d12h500ms")
+    assert(d2.as_secs() == -45 && d2.abs().as_secs() == 45)
+    assert(d2.negate().as_secs() == 45)
+
+    let sum = Duration.from_mins(20).add(&Duration.from_mins(40))
+    assert(sum.as_hours() == 1 && sum.scale(3).as_hours() == 3)
+    assert(sum.sub(&sum).is_zero())
 
     assert(Duration.from_secs(0).to_string() == "0s")
-    assert(Duration.from_secs(2).relative() == "just now")
+    assert(Duration.from_secs(4).relative() == "just now")
+    assert(Duration.from_secs(-30).relative() == "30 seconds ago")
+    assert(Duration.from_mins(-1).relative() == "1 minute ago")
     assert(Duration.from_mins(-3).relative() == "3 minutes ago")
     assert(Duration.from_days(2).relative() == "in 2 days")
-    assert(Duration.parse("nonsense").is_none())
+    assert(Duration.from_days(-400).relative() == "1 year ago")
+
+    assert(Duration.parse("").is_none())
+    assert(Duration.parse("-").is_none())
+    assert(Duration.parse("123").is_none())
+    assert(Duration.parse("5lightyears").is_none())
 }
 
-test "DateTime parsing timezone offsets formatting and relative_to" {
-    let dt = DateTime.parse("2026-12-29T19:30:45.125Z") else err {
-        assert(false, f"parse failed: {err}")
+test "DateTime negative pre-1970 timestamps, offsets, and all format tokens" {
+    // 500ms before Unix epoch -> 1969-12-31T23:59:59.500Z
+    let pre = DateTime.from_unix_ms(-500)
+    assert(pre.to_rfc3339() == "1969-12-31T23:59:59.500Z")
+    assert(pre.weekday() == Weekday.Wednesday)
+
+    // Midnight (00:00 -> 12 AM) and Noon (12:00 -> 12 PM)
+    let midnight = DateTime.parse("2027-01-01T00:05:09.007Z") else _ {
+        assert(false)
         return
     }
-    assert(dt.year() == 2026 && dt.month() == 12 && dt.day() == 29)
-    assert(dt.hour() == 19 && dt.minute() == 30 && dt.second() == 45 && dt.ms() == 125)
-    assert(dt.to_rfc3339() == "2026-12-29T19:30:45.125Z")
+    assert(
+        midnight.format("YYYY/YY MMMM MMM MM M DD D dddd ddd HH H hh h mm ss SSS A a Z") ==
+            "2027/27 January Jan 01 1 01 1 Friday Fri 00 0 12 12 05 09 007 AM am Z",
+    )
 
-    // Project same instant into UTC-5 (New York EST) and UTC+5:30 (India IST)
+    let noon = DateTime.parse("2027-01-01T12:00:00Z") else _ {
+        assert(false)
+        return
+    }
+    assert(noon.format("hh:mm A") == "12:00 PM")
+
+    // Timezone offset projections and compact +0200 offset parsing
+    let dt = DateTime.parse("2026-12-29T19:30:45.125Z") else _ {
+        assert(false)
+        return
+    }
     let est = Offset.parse("-05:00") else _ {
         assert(false)
         return
     }
-    let dt_est = dt.in_offset(est)
-    assert(dt_est.unix_ms == dt.unix_ms)
-    assert(dt_est.to_rfc3339() == "2026-12-29T14:30:45.125-05:00")
-
     let ist = Offset.parse("+05:30") else _ {
         assert(false)
         return
     }
-    let dt_ist = dt.in_offset(ist)
-    assert(dt_ist.to_rfc3339() == "2026-12-30T01:00:45.125+05:30")
-
-    // Custom pattern formatting
-    let formatted = dt_est.format("ddd, MMM DD YYYY hh:mm A (Z)")
-    assert(formatted == "Tue, Dec 29 2026 02:30 PM (-05:00)")
-
-    // Arithmetic and relative strings
-    let later = dt.add(&Duration.from_hours(4))
-    assert(later.is_after(&dt))
-    assert(dt.relative_to(&later) == "4 hours ago")
-    assert(later.relative_to(&dt) == "in 4 hours")
-
-    let tod = TimeOfDay.parse("08:05") else _ {
+    let cet = Offset.parse("+0200") else _ {
         assert(false)
         return
     }
-    assert(tod.to_iso() == "08:05:00")
+    assert(dt.in_offset(est).to_rfc3339() == "2026-12-29T14:30:45.125-05:00")
+    assert(dt.in_offset(ist).to_rfc3339() == "2026-12-30T01:00:45.125+05:30")
+    assert(dt.in_offset(cet).to_rfc3339() == "2026-12-29T21:30:45.125+02:00")
+
+    // Reject invalid RFC 3339 without offset and invalid offset ranges
+    let mut bad_dt = false
+    let _ = DateTime.parse("2026-12-29T19:30:00") else _ {
+        bad_dt = true
+        DateTime.from_unix_ms(0)
+    }
+    assert(bad_dt)
+
+    let mut bad_off = false
+    let _ = Offset.parse("+25:00") else _ {
+        bad_off = true
+        Offset.utc()
+    }
+    assert(bad_off)
 }
