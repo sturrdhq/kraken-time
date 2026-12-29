@@ -1,0 +1,179 @@
+pub const MS_PER_SECOND: int = 1000
+pub const MS_PER_MINUTE: int = 60000
+pub const MS_PER_HOUR: int = 3600000
+pub const MS_PER_DAY: int = 86400000
+pub const MS_PER_WEEK: int = 604800000
+
+/// A signed span of time stored at millisecond precision.
+pub struct Duration {
+    pub ms: int
+
+    pub fn zero() -> Duration { return Duration(ms: 0) }
+
+    pub fn from_ms(ms: int) -> Duration { return Duration(ms: ms) }
+
+    pub fn from_secs(secs: int) -> Duration { return Duration(ms: secs * MS_PER_SECOND) }
+
+    pub fn from_mins(mins: int) -> Duration { return Duration(ms: mins * MS_PER_MINUTE) }
+
+    pub fn from_hours(hours: int) -> Duration { return Duration(ms: hours * MS_PER_HOUR) }
+
+    pub fn from_days(days: int) -> Duration { return Duration(ms: days * MS_PER_DAY) }
+
+    pub fn as_ms(&self) -> int { return self.ms }
+
+    pub fn as_secs(&self) -> int { return self.ms / MS_PER_SECOND }
+
+    pub fn as_secs_f64(&self) -> float { return (self.ms as float) / 1000.0 }
+
+    pub fn as_mins(&self) -> int { return self.ms / MS_PER_MINUTE }
+
+    pub fn as_hours(&self) -> int { return self.ms / MS_PER_HOUR }
+
+    pub fn as_days(&self) -> int { return self.ms / MS_PER_DAY }
+
+    pub fn is_zero(&self) -> bool { return self.ms == 0 }
+
+    pub fn is_negative(&self) -> bool { return self.ms < 0 }
+
+    pub fn abs(&self) -> Duration { return Duration(ms: self.ms.abs()) }
+
+    pub fn negate(&self) -> Duration { return Duration(ms: -self.ms) }
+
+    pub fn add(&self, other: &Duration) -> Duration { return Duration(ms: self.ms + other.ms) }
+
+    pub fn sub(&self, other: &Duration) -> Duration { return Duration(ms: self.ms - other.ms) }
+
+    pub fn scale(&self, factor: int) -> Duration { return Duration(ms: self.ms * factor) }
+
+    /// Parses compound duration strings such as `"2h30m15s"`, `"500ms"`, `"1w2d"`, or `"-45s"`.
+    pub fn parse(text: &str) -> Duration? {
+        let s = text.trim()
+        if s.is_empty() {
+            return none
+        }
+        let bytes = s.bytes()
+        let mut i = 0usize
+        let mut negative = false
+        if bytes[0] == '-' {
+            negative = true
+            i = 1
+        } else if bytes[0] == '+' {
+            i = 1
+        }
+        if i >= bytes.len() {
+            return none
+        }
+
+        let mut total_ms = 0
+        let mut parts = 0
+        while i < bytes.len() {
+            if bytes[i] == ' ' {
+                i += 1
+                continue
+            }
+            let num_start = i
+            while i < bytes.len() && bytes[i] >= '0' && bytes[i] <= '9' {
+                i += 1
+            }
+            if i == num_start {
+                return none
+            }
+            let num_str = s.slice(num_start, i) else { return none }
+            let val = num_str.parse_int() else { return none }
+
+            let unit_start = i
+            while i < bytes.len() &&
+                ((bytes[i] >= 'a' && bytes[i] <= 'z') || (bytes[i] >= 'A' && bytes[i] <= 'Z'))
+            {
+                i += 1
+            }
+            if i == unit_start {
+                return none
+            }
+            let unit = (s.slice(unit_start, i) else "").to_lower()
+            let mult = when unit {
+                "ms" { 1 }
+                "s" | "sec" | "secs" { MS_PER_SECOND }
+                "m" | "min" | "mins" { MS_PER_MINUTE }
+                "h" | "hr" | "hrs" { MS_PER_HOUR }
+                "d" | "day" | "days" { MS_PER_DAY }
+                "w" | "wk" | "wks" { MS_PER_WEEK }
+                _ { return none }
+            }
+            total_ms += val * mult
+            parts += 1
+        }
+
+        if parts == 0 {
+            return none
+        }
+        return Duration(ms: negative ? -total_ms : total_ms)
+    }
+
+    /// Formats concisely as `"2h30m15s"`, `"500ms"`, `"0s"`, or `"-1m30s"`.
+    pub fn to_string(&self) -> str {
+        if self.ms == 0 {
+            return str("0s")
+        }
+        let mut out = self.ms < 0 ? str("-") : str("")
+        let mut rem = self.ms.abs()
+        let days = rem / MS_PER_DAY
+        rem %= MS_PER_DAY
+        let hours = rem / MS_PER_HOUR
+        rem %= MS_PER_HOUR
+        let mins = rem / MS_PER_MINUTE
+        rem %= MS_PER_MINUTE
+        let secs = rem / MS_PER_SECOND
+        rem %= MS_PER_SECOND
+
+        if days > 0 { out.push_str(&f"{days}d") }
+        if hours > 0 { out.push_str(&f"{hours}h") }
+        if mins > 0 { out.push_str(&f"{mins}m") }
+        if secs > 0 { out.push_str(&f"{secs}s") }
+        if rem > 0 { out.push_str(&f"{rem}ms") }
+        return out
+    }
+
+    /// Formats a human-readable relative phrase (`"just now"`, `"3 minutes ago"`, `"in 2 days"`).
+    /// Positive means in the future; negative means in the past.
+    pub fn relative(&self) -> str {
+        let abs_secs = self.ms.abs() / MS_PER_SECOND
+        if abs_secs < 5 {
+            return str("just now")
+        }
+        let past = self.ms < 0
+        let phrase = human_seconds(abs_secs)
+        return past ? f"{phrase} ago" : f"in {phrase}"
+    }
+}
+
+fn human_seconds(secs: int) -> str {
+    if secs < 60 {
+        return secs == 1 ? str("1 second") : f"{secs} seconds"
+    }
+    let mins = secs / 60
+    if mins < 60 {
+        return mins == 1 ? str("1 minute") : f"{mins} minutes"
+    }
+    let hours = mins / 60
+    if hours < 24 {
+        return hours == 1 ? str("1 hour") : f"{hours} hours"
+    }
+    let days = hours / 24
+    if days < 30 {
+        return days == 1 ? str("1 day") : f"{days} days"
+    }
+    let months = days / 30
+    if months < 12 {
+        return months == 1 ? str("1 month") : f"{months} months"
+    }
+    let years = days / 365
+    return years == 1 ? str("1 year") : f"{years} years"
+}
+
+impl Debug for Duration {
+    fn string(&self) -> str {
+        return self.to_string()
+    }
+}

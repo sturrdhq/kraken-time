@@ -1,0 +1,303 @@
+/// Day of the week (ISO 8601: Monday = 1 through Sunday = 7).
+pub enum Weekday {
+    Monday
+    Tuesday
+    Wednesday
+    Thursday
+    Friday
+    Saturday
+    Sunday
+
+    pub fn iso_number(&self) -> int {
+        return when self {
+            Monday { 1 }
+            Tuesday { 2 }
+            Wednesday { 3 }
+            Thursday { 4 }
+            Friday { 5 }
+            Saturday { 6 }
+            Sunday { 7 }
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        return when self {
+            Monday { "Monday" }
+            Tuesday { "Tuesday" }
+            Wednesday { "Wednesday" }
+            Thursday { "Thursday" }
+            Friday { "Friday" }
+            Saturday { "Saturday" }
+            Sunday { "Sunday" }
+        }
+    }
+
+    pub fn short_name(&self) -> &str {
+        return when self {
+            Monday { "Mon" }
+            Tuesday { "Tue" }
+            Wednesday { "Wed" }
+            Thursday { "Thu" }
+            Friday { "Fri" }
+            Saturday { "Sat" }
+            Sunday { "Sun" }
+        }
+    }
+}
+
+impl Debug for Weekday {
+    fn string(&self) -> str { return self.name().copy() }
+}
+
+/// Returns `true` if `year` is a Gregorian leap year.
+pub fn is_leap_year(year: int) -> bool {
+    return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+/// Returns the number of calendar days in `(year, month)` (1..=12), or 0 for an invalid month.
+pub fn days_in_month(year: int, month: int) -> int {
+    return when month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 { 31 }
+        4 | 6 | 9 | 11 { 30 }
+        2 { is_leap_year(year) ? 29 : 28 }
+        _ { 0 }
+    }
+}
+
+pub fn month_name(month: int) -> &str {
+    return when month {
+        1 { "January" }
+        2 { "February" }
+        3 { "March" }
+        4 { "April" }
+        5 { "May" }
+        6 { "June" }
+        7 { "July" }
+        8 { "August" }
+        9 { "September" }
+        10 { "October" }
+        11 { "November" }
+        12 { "December" }
+        _ { "" }
+    }
+}
+
+pub fn month_short_name(month: int) -> &str {
+    return when month {
+        1 { "Jan" }
+        2 { "Feb" }
+        3 { "Mar" }
+        4 { "Apr" }
+        5 { "May" }
+        6 { "Jun" }
+        7 { "Jul" }
+        8 { "Aug" }
+        9 { "Sep" }
+        10 { "Oct" }
+        11 { "Nov" }
+        12 { "Dec" }
+        _ { "" }
+    }
+}
+
+/// A proleptic Gregorian calendar date without time or timezone.
+pub struct Date {
+    pub year: int
+    pub month: int
+    pub day: int
+
+    /// Validates and constructs a `Date`.
+    pub fn new(year: int, month: int, day: int) -> Date fails str {
+        if month < 1 || month > 12 {
+            fail f"invalid month {month}"
+        }
+        let max_day = days_in_month(year, month)
+        if day < 1 || day > max_day {
+            fail f"invalid day {day} for {year:04}-{month:02}"
+        }
+        return Date(year: year, month: month, day: day)
+    }
+
+    /// Parses an ISO 8601 date (`YYYY-MM-DD`).
+    pub fn parse(text: &str) -> Date fails str {
+        let s = text.trim()
+        let parts = s.split("-")
+        if parts.len() != 3 {
+            fail f"invalid date '{text}' (expected YYYY-MM-DD)"
+        }
+        let y = parts[0].parse_int() else { fail f"invalid year in '{text}'" }
+        let m = parts[1].parse_int() else { fail f"invalid month in '{text}'" }
+        let d = parts[2].parse_int() else { fail f"invalid day in '{text}'" }
+        return try Date.new(y, m, d)
+    }
+
+    /// Converts days since 1970-01-01 (can be negative) to a `Date` using Hinnant's algorithm.
+    pub fn from_unix_days(z: int) -> Date {
+        let z2 = z + 719468
+        let era = (z2 >= 0 ? z2 : z2 - 146096) / 146097
+        let doe = z2 - era * 146097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+        let y0 = yoe + era * 400
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = doy - (153 * mp + 2) / 5 + 1
+        let m = mp < 10 ? mp + 3 : mp - 9
+        let y = m <= 2 ? y0 + 1 : y0
+        return Date(year: y, month: m, day: d)
+    }
+
+    /// Returns days since 1970-01-01 (negative for earlier dates).
+    pub fn to_unix_days(&self) -> int {
+        let y = self.month <= 2 ? self.year - 1 : self.year
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let m_adj = self.month > 2 ? self.month - 3 : self.month + 9
+        let doy = (153 * m_adj + 2) / 5 + self.day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097 + doe - 719468
+    }
+
+    /// Day of the week for this date (1970-01-01 was Thursday).
+    pub fn weekday(&self) -> Weekday {
+        let days = self.to_unix_days()
+        let mut idx = (days + 3) % 7
+        if idx < 0 {
+            idx += 7
+        }
+        return when idx {
+            0 { Weekday.Monday }
+            1 { Weekday.Tuesday }
+            2 { Weekday.Wednesday }
+            3 { Weekday.Thursday }
+            4 { Weekday.Friday }
+            5 { Weekday.Saturday }
+            _ { Weekday.Sunday }
+        }
+    }
+
+    /// 1-based day of the year (1..=366).
+    pub fn day_of_year(&self) -> int {
+        let mut sum = self.day
+        let mut m = 1
+        while m < self.month {
+            sum += days_in_month(self.year, m)
+            m += 1
+        }
+        return sum
+    }
+
+    pub fn add_days(&self, days: int) -> Date {
+        return Date.from_unix_days(self.to_unix_days() + days)
+    }
+
+    /// Adds `months` (positive or negative), clamping end-of-month days (e.g. Jan 31 + 1 month -> Feb 28/29).
+    pub fn add_months(&self, months: int) -> Date {
+        let total = self.year * 12 + (self.month - 1) + months
+        let mut y = total / 12
+        let mut m0 = total % 12
+        if m0 < 0 {
+            m0 += 12
+            y -= 1
+        }
+        let m = m0 + 1
+        let d = self.day.min(days_in_month(y, m))
+        return Date(year: y, month: m, day: d)
+    }
+
+    pub fn add_years(&self, years: int) -> Date {
+        let y = self.year + years
+        let d = self.day.min(days_in_month(y, self.month))
+        return Date(year: y, month: self.month, day: d)
+    }
+
+    pub fn days_until(&self, other: &Date) -> int {
+        return other.to_unix_days() - self.to_unix_days()
+    }
+
+    pub fn to_iso(&self) -> str {
+        return f"{self.year:04}-{self.month:02}-{self.day:02}"
+    }
+}
+
+impl Debug for Date {
+    fn string(&self) -> str { return self.to_iso() }
+}
+
+/// Clock time within a day (`00:00:00.000` through `23:59:59.999`).
+pub struct TimeOfDay {
+    pub hour: int
+    pub minute: int
+    pub second: int
+    pub ms: int
+
+    pub fn new(hour: int, minute: int, second: int, ms: int) -> TimeOfDay fails str {
+        if hour < 0 || hour > 23 { fail f"invalid hour {hour}" }
+        if minute < 0 || minute > 59 { fail f"invalid minute {minute}" }
+        if second < 0 || second > 59 { fail f"invalid second {second}" }
+        if ms < 0 || ms > 999 { fail f"invalid millisecond {ms}" }
+        return TimeOfDay(hour: hour, minute: minute, second: second, ms: ms)
+    }
+
+    pub fn midnight() -> TimeOfDay {
+        return TimeOfDay(hour: 0, minute: 0, second: 0, ms: 0)
+    }
+
+    /// Parses `HH:MM`, `HH:MM:SS`, or `HH:MM:SS.sss`.
+    pub fn parse(text: &str) -> TimeOfDay fails str {
+        let s = text.trim()
+        let parts = s.split(":")
+        if parts.len() < 2 || parts.len() > 3 {
+            fail f"invalid time '{text}'"
+        }
+        let h = parts[0].parse_int() else { fail f"invalid hour in '{text}'" }
+        let m = parts[1].parse_int() else { fail f"invalid minute in '{text}'" }
+        let mut sec = 0
+        let mut ms = 0
+        if parts.len() == 3 {
+            let sec_part = parts[2]
+            if let dot = sec_part.find(".") {
+                let whole = sec_part.slice(0, dot) else ""
+                let frac = sec_part.slice(dot + 1, sec_part.len()) else ""
+                sec = whole.parse_int() else { fail f"invalid second in '{text}'" }
+                ms = try parse_millis(frac)
+            } else {
+                sec = sec_part.parse_int() else { fail f"invalid second in '{text}'" }
+            }
+        }
+        return try TimeOfDay.new(h, m, sec, ms)
+    }
+
+    pub fn to_ms(&self) -> int {
+        return self.hour * MS_PER_HOUR +
+            self.minute * MS_PER_MINUTE +
+            self.second * MS_PER_SECOND +
+            self.ms
+    }
+
+    pub fn to_iso(&self) -> str {
+        if self.ms == 0 {
+            return f"{self.hour:02}:{self.minute:02}:{self.second:02}"
+        }
+        return f"{self.hour:02}:{self.minute:02}:{self.second:02}.{self.ms:03}"
+    }
+}
+
+impl Debug for TimeOfDay {
+    fn string(&self) -> str { return self.to_iso() }
+}
+
+fn parse_millis(frac: &str) -> int fails str {
+    if frac.is_empty() {
+        fail str("missing digits after decimal point")
+    }
+    let bytes = frac.bytes()
+    for b in bytes {
+        if b < '0' || b > '9' {
+            fail f"invalid fractional digits '{frac}'"
+        }
+    }
+    let d0 = (bytes[0] - '0') as int
+    let d1 = bytes.len() > 1 ? (bytes[1] - '0') as int : 0
+    let d2 = bytes.len() > 2 ? (bytes[2] - '0') as int : 0
+    return d0 * 100 + d1 * 10 + d2
+}

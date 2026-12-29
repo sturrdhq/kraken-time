@@ -1,0 +1,120 @@
+import "time"
+import { Date, DateTime, Duration, Offset, TimeOfDay, Weekday } from "time"
+
+test "leap years, calendar conversion, weekdays, and date arithmetic" {
+    assert(time.is_leap_year(2000))
+    assert(time.is_leap_year(2024))
+    assert(!time.is_leap_year(1900))
+    assert(!time.is_leap_year(2026))
+    assert(time.days_in_month(2024, 2) == 29)
+    assert(time.days_in_month(2026, 2) == 28)
+
+    let epoch = Date.new(1970, 1, 1) else _ {
+        assert(false)
+        return
+    }
+    assert(epoch.to_unix_days() == 0)
+    assert(epoch.weekday() == Weekday.Thursday)
+    assert(Date.from_unix_days(0) == epoch)
+
+    // Pre-1970 date (Apollo 11 moon landing: Sunday, 1969-07-20)
+    let moon = Date.new(1969, 7, 20) else _ {
+        assert(false)
+        return
+    }
+    assert(moon.to_unix_days() < 0)
+    assert(Date.from_unix_days(moon.to_unix_days()) == moon)
+    assert(moon.weekday() == Weekday.Sunday)
+
+    // 2026-12-29 is Tuesday, 2027-01-01 is Friday
+    let today = Date.parse("2026-12-29") else _ {
+        assert(false)
+        return
+    }
+    assert(today.weekday() == Weekday.Tuesday)
+    let new_year = today.add_days(3)
+    assert(new_year.to_iso() == "2027-01-01")
+    assert(new_year.weekday() == Weekday.Friday)
+    assert(today.days_until(&new_year) == 3)
+
+    // Month clamping across leap and non-leap February
+    let jan31 = Date.new(2024, 1, 31) else _ {
+        assert(false)
+        return
+    }
+    assert(jan31.add_months(1).to_iso() == "2024-02-29")
+    let jan31_26 = Date.new(2026, 1, 31) else _ {
+        assert(false)
+        return
+    }
+    assert(jan31_26.add_months(1).to_iso() == "2026-02-28")
+    assert(jan31_26.add_months(-1).to_iso() == "2025-12-31")
+
+    // Invalid dates fail cleanly
+    let bad = Date.new(2026, 2, 29) else _ { Date(year: 0, month: 0, day: 0) }
+    assert(bad.year == 0)
+}
+
+test "Duration parsing formatting and relative phrases" {
+    let d1 = Duration.parse("2h30m15s") else {
+        assert(false)
+        return
+    }
+    assert(d1.as_secs() == 2 * 3600 + 30 * 60 + 15)
+    assert(d1.to_string() == "2h30m15s")
+
+    let d2 = Duration.parse("-1d12h500ms") else {
+        assert(false)
+        return
+    }
+    assert(d2.is_negative())
+    assert(d2.to_string() == "-1d12h500ms")
+
+    assert(Duration.from_secs(0).to_string() == "0s")
+    assert(Duration.from_secs(2).relative() == "just now")
+    assert(Duration.from_mins(-3).relative() == "3 minutes ago")
+    assert(Duration.from_days(2).relative() == "in 2 days")
+    assert(Duration.parse("nonsense").is_none())
+}
+
+test "DateTime parsing timezone offsets formatting and relative_to" {
+    let dt = DateTime.parse("2026-12-29T19:30:45.125Z") else err {
+        assert(false, f"parse failed: {err}")
+        return
+    }
+    assert(dt.year() == 2026 && dt.month() == 12 && dt.day() == 29)
+    assert(dt.hour() == 19 && dt.minute() == 30 && dt.second() == 45 && dt.ms() == 125)
+    assert(dt.to_rfc3339() == "2026-12-29T19:30:45.125Z")
+
+    // Project same instant into UTC-5 (New York EST) and UTC+5:30 (India IST)
+    let est = Offset.parse("-05:00") else _ {
+        assert(false)
+        return
+    }
+    let dt_est = dt.in_offset(est)
+    assert(dt_est.unix_ms == dt.unix_ms)
+    assert(dt_est.to_rfc3339() == "2026-12-29T14:30:45.125-05:00")
+
+    let ist = Offset.parse("+05:30") else _ {
+        assert(false)
+        return
+    }
+    let dt_ist = dt.in_offset(ist)
+    assert(dt_ist.to_rfc3339() == "2026-12-30T01:00:45.125+05:30")
+
+    // Custom pattern formatting
+    let formatted = dt_est.format("ddd, MMM DD YYYY hh:mm A (Z)")
+    assert(formatted == "Tue, Dec 29 2026 02:30 PM (-05:00)")
+
+    // Arithmetic and relative strings
+    let later = dt.add(&Duration.from_hours(4))
+    assert(later.is_after(&dt))
+    assert(dt.relative_to(&later) == "4 hours ago")
+    assert(later.relative_to(&dt) == "in 4 hours")
+
+    let tod = TimeOfDay.parse("08:05") else _ {
+        assert(false)
+        return
+    }
+    assert(tod.to_iso() == "08:05:00")
+}
