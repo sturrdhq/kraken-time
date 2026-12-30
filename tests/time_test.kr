@@ -1,12 +1,13 @@
+import "std/clock"
 import "time"
-import { Date, DateTime, Duration, Offset, TimeOfDay, Weekday } from "time"
+import { Date, DateTime, Duration, Offset, Stopwatch, TimeOfDay, Weekday } from "time"
 
-test "century leap-year rules and month lengths" {
-    assert(time.is_leap_year(1600))
-    assert(!time.is_leap_year(1900))
-    assert(time.is_leap_year(2000))
+test "century leap-year rules, days_in_year, and days_in_month" {
+    assert(time.is_leap_year(1600) && time.days_in_year(1600) == 366)
+    assert(!time.is_leap_year(1900) && time.days_in_year(1900) == 365)
+    assert(time.is_leap_year(2000) && time.days_in_year(2000) == 366)
     assert(time.is_leap_year(2024))
-    assert(!time.is_leap_year(2026))
+    assert(!time.is_leap_year(2026) && time.days_in_year(2026) == 365)
     assert(!time.is_leap_year(2100))
     assert(time.is_leap_year(2400))
 
@@ -16,40 +17,112 @@ test "century leap-year rules and month lengths" {
     assert(time.days_in_month(2026, 2) == 28)
     assert(time.days_in_month(2026, 4) == 30)
     assert(time.days_in_month(2026, 12) == 31)
-    assert(time.days_in_month(2026, 0) == 0)
-    assert(time.days_in_month(2026, 13) == 0)
+    assert(time.days_in_month(2026, 0) == 0 && time.days_in_month(2026, 13) == 0)
 }
 
-test "exhaustive 10-year continuous calendar sweep (3653 days)" {
-    let start = Date.new(2020, 1, 1) else _ {
+test "100-year continuous sweep (36,525 days) verifies Hinnant, weekday, and ISO-week bijection" {
+    let start = Date.new(1970, 1, 1) else _ {
         assert(false)
         return
     }
     let start_day = start.to_unix_days()
-    // 2020..2029 has 3 leap years (2020, 2024, 2028) -> 10 * 365 + 3 = 3653 days
+    // 1970..2069 has 25 leap years (1972..2068 every 4 yrs, 2000 is leap) -> 100 * 365 + 25 = 36525 days
     let mut prev_wd = start.weekday().iso_number()
     let mut offset = 0
-    while offset < 3653 {
+    while offset < 36525 {
         let d = Date.from_unix_days(start_day + offset)
         assert(d.to_unix_days() == start_day + offset)
         assert(d.month >= 1 && d.month <= 12)
         assert(d.day >= 1 && d.day <= time.days_in_month(d.year, d.month))
-        let doy = d.day_of_year()
-        let max_doy = time.is_leap_year(d.year) ? 366 : 365
-        assert(doy >= 1 && doy <= max_doy)
+
+        let iw = d.iso_week()
+        let round = Date.from_iso_week(iw.year, iw.week, iw.weekday) else _ {
+            assert(false, f"from_iso_week failed for {d.to_iso()}")
+            return
+        }
+        assert(round == d)
+
         if offset > 0 {
             let cur_wd = d.weekday().iso_number()
-            let expected_wd = prev_wd == 7 ? 1 : prev_wd + 1
-            assert(cur_wd == expected_wd)
+            let expected = prev_wd == 7 ? 1 : prev_wd + 1
+            assert(cur_wd == expected)
             prev_wd = cur_wd
         }
         offset += 1
     }
-    let end = Date.from_unix_days(start_day + 3653)
-    assert(end.to_iso() == "2030-01-01")
+    assert(Date.from_unix_days(start_day + 36525).to_iso() == "2070-01-01")
 }
 
-test "pre-1970 dates, month/year clamping, and invalid date/time rejection" {
+test "ISO 8601 week date year-boundary edge cases" {
+    let d1 = Date.new(2019, 12, 30) else _ {
+        assert(false)
+        return
+    }
+    assert(d1.iso_week().to_iso() == "2020-W01-1")
+
+    let d2 = Date.new(2021, 1, 1) else _ {
+        assert(false)
+        return
+    }
+    assert(d2.iso_week().to_iso() == "2020-W53-5")
+
+    let d3 = Date.new(2015, 12, 31) else _ {
+        assert(false)
+        return
+    }
+    assert(d3.iso_week().to_iso() == "2015-W53-4")
+
+    let d4 = Date.new(2026, 12, 31) else _ {
+        assert(false)
+        return
+    }
+    assert(d4.iso_week().to_iso() == "2026-W53-4")
+
+    let d5 = Date.new(2027, 1, 1) else _ {
+        assert(false)
+        return
+    }
+    assert(d5.iso_week().to_iso() == "2026-W53-5")
+
+    let d6 = Date.new(2027, 1, 4) else _ {
+        assert(false)
+        return
+    }
+    assert(d6.iso_week().to_iso() == "2027-W01-1")
+
+    assert((Date.from_iso_week(2020, 53, Weekday.Friday) else _ { d1.copy() }) == d2)
+    assert((Date.from_iso_week(2020, 1, Weekday.Monday) else _ { d2.copy() }) == d1)
+}
+
+test "iso_weeks_in_year distinguishes 52-week and 53-week years and rejects invalid weeks" {
+    assert(time.iso_weeks_in_year(2004) == 53)
+    assert(time.iso_weeks_in_year(2009) == 53)
+    assert(time.iso_weeks_in_year(2015) == 53)
+    assert(time.iso_weeks_in_year(2020) == 53)
+    assert(time.iso_weeks_in_year(2026) == 53)
+
+    assert(time.iso_weeks_in_year(2019) == 52)
+    assert(time.iso_weeks_in_year(2021) == 52)
+    assert(time.iso_weeks_in_year(2024) == 52)
+    assert(time.iso_weeks_in_year(2025) == 52)
+    assert(time.iso_weeks_in_year(2027) == 52)
+
+    let mut bad0 = false
+    let _ = Date.from_iso_week(2025, 0, Weekday.Monday) else _ {
+        bad0 = true
+        Date(year: 0, month: 1, day: 1)
+    }
+    assert(bad0)
+
+    let mut bad53 = false
+    let _ = Date.from_iso_week(2025, 53, Weekday.Monday) else _ {
+        bad53 = true
+        Date(year: 0, month: 1, day: 1)
+    }
+    assert(bad53)
+}
+
+test "pre-1970 dates and negative Unix millisecond math" {
     let epoch = Date.new(1970, 1, 1) else _ {
         assert(false)
         return
@@ -63,7 +136,19 @@ test "pre-1970 dates, month/year clamping, and invalid date/time rejection" {
     assert(moon.to_unix_days() == -165 && moon.weekday() == Weekday.Sunday)
     assert(Date.from_unix_days(-165) == moon)
 
-    // Leap-day + 1 year clamps to Feb 28; + 4 years stays Feb 29
+    let ind = Date.new(1776, 7, 4) else _ {
+        assert(false)
+        return
+    }
+    assert(ind.weekday() == Weekday.Thursday)
+    assert(Date.from_unix_days(ind.to_unix_days()) == ind)
+
+    let pre = DateTime.from_unix_ms(-500)
+    assert(pre.to_rfc3339() == "1969-12-31T23:59:59.500Z")
+    assert(pre.weekday() == Weekday.Wednesday)
+}
+
+test "Date arithmetic clamps leap-day and end-of-month across year boundaries" {
     let leap = Date.new(2024, 2, 29) else _ {
         assert(false)
         return
@@ -71,7 +156,6 @@ test "pre-1970 dates, month/year clamping, and invalid date/time rejection" {
     assert(leap.add_years(1).to_iso() == "2025-02-28")
     assert(leap.add_years(4).to_iso() == "2028-02-29")
 
-    // Month clamping forward and backward across year boundary
     let jan31 = Date.new(2026, 1, 31) else _ {
         assert(false)
         return
@@ -79,12 +163,44 @@ test "pre-1970 dates, month/year clamping, and invalid date/time rejection" {
     assert(jan31.add_months(1).to_iso() == "2026-02-28")
     assert(jan31.add_months(-1).to_iso() == "2025-12-31")
     assert(jan31.add_months(-13).to_iso() == "2024-12-31")
+    assert(jan31.add_days(28).to_iso() == "2026-02-28")
+    assert(jan31.days_until(&jan31.add_days(10)) == 10)
+}
 
-    // Reject invalid dates and times
+test "Date boundaries: quarter, start/end of week, month, year, and ordering" {
+    let d = Date.new(2026, 12, 29) else _ {
+        assert(false)
+        return
+    } // Tuesday
+    assert(d.quarter() == 4)
+    assert((Date.new(2026, 1, 15) else _ { d.copy() }).quarter() == 1)
+    assert((Date.new(2026, 6, 30) else _ { d.copy() }).quarter() == 2)
+    assert((Date.new(2026, 7, 1) else _ { d.copy() }).quarter() == 3)
+
+    assert(d.start_of_week().to_iso() == "2026-12-28")
+    assert(d.end_of_week().to_iso() == "2027-01-03")
+    assert(d.start_of_month().to_iso() == "2026-12-01")
+    assert(d.end_of_month().to_iso() == "2026-12-31")
+    assert(d.start_of_year().to_iso() == "2026-01-01")
+    assert(d.end_of_year().to_iso() == "2026-12-31")
+
+    let feb24 = Date.new(2024, 2, 10) else _ {
+        assert(false)
+        return
+    }
+    assert(feb24.end_of_month().to_iso() == "2024-02-29")
+    assert(
+        feb24.compare(&d) == -1 && feb24.is_before(&d) && d.is_after(&feb24) && d.compare(&d) == 0,
+    )
+}
+
+test "invalid Date and TimeOfDay inputs are rejected" {
     assert((Date.new(2026, 0, 1) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
     assert((Date.new(2026, 13, 1) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
     assert((Date.new(2026, 4, 31) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
     assert((Date.new(2026, 2, 29) else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
+    assert((Date.parse("2026/12/29") else _ { Date(year: -1, month: 0, day: 0) }).year == -1)
+
     assert(
         (TimeOfDay.new(24, 0, 0, 0) else _ {
             TimeOfDay(hour: -1, minute: 0, second: 0, ms: 0)
@@ -111,32 +227,65 @@ test "pre-1970 dates, month/year clamping, and invalid date/time rejection" {
     )
 }
 
-test "Duration parsing all unit aliases, arithmetic, and invalid inputs" {
-    let d1 = Duration.parse("1w 2d 3h 4m 5s 6ms") else {
+test "Weekday and month name helpers parse short and full names case-insensitively" {
+    assert((Weekday.from_iso_number(1) else Weekday.Sunday) == Weekday.Monday)
+    assert((Weekday.from_iso_number(7) else Weekday.Monday) == Weekday.Sunday)
+    assert(Weekday.from_iso_number(0).is_none() && Weekday.from_iso_number(8).is_none())
+    assert((Weekday.parse("tue") else Weekday.Monday) == Weekday.Tuesday)
+    assert((Weekday.parse("WEDNESDAY") else Weekday.Monday) == Weekday.Wednesday)
+    assert(Weekday.parse("Funday").is_none())
+
+    assert((time.parse_month_name("Jan") else 0) == 1)
+    assert((time.parse_month_name("december") else 0) == 12)
+    assert(time.parse_month_name("Smarch").is_none())
+}
+
+test "Duration nanosecond precision constructors, accessors, and from_secs_f64" {
+    let d_ns = Duration.from_ns(750)
+    assert(d_ns.as_ns() == 750 && d_ns.as_us() == 0 && d_ns.to_string() == "750ns")
+
+    let d_us = Duration.from_us(1500)
+    assert(d_us.as_ns() == 1500000 && d_us.as_us() == 1500 && d_us.as_ms() == 1)
+    assert(d_us.to_string() == "1ms500us")
+
+    let d_f = Duration.from_secs_f64(1.25)
+    assert(d_f.as_ms() == 1250 && d_f.as_secs_f64() == 1.25)
+
+    let d_w = Duration.from_weeks(2)
+    assert(d_w.as_days() == 14 && d_w.as_hours() == 336)
+}
+
+test "Duration.parse supports ns, us, µs, ms, s, m, h, d, w and rejects malformed text" {
+    let d1 = Duration.parse("1w 2d 3h 4m 5s 6ms 7us 8ns") else {
         assert(false)
         return
     }
     assert(d1.as_days() == 9)
-    assert(d1.to_string() == "9d3h4m5s6ms")
+    assert(d1.to_string() == "9d3h4m5s6ms7us8ns")
 
-    let d2 = Duration.parse("-45secs") else {
+    let d_mu = Duration.parse("250µs") else {
         assert(false)
         return
     }
-    assert(d2.as_secs() == -45 && d2.abs().as_secs() == 45)
-    assert(d2.negate().as_secs() == 45)
+    assert(d_mu.as_us() == 250 && d_mu.as_ns() == 250000)
 
-    let sum = Duration.from_mins(20).add(&Duration.from_mins(40))
-    assert(sum.as_hours() == 1 && sum.scale(3).as_hours() == 3)
-    assert(sum.sub(&sum).is_zero())
+    let d_greek = Duration.parse("400μs") else {
+        assert(false)
+        return
+    }
+    assert(d_greek.as_us() == 400)
 
-    assert(Duration.from_secs(0).to_string() == "0s")
-    assert(Duration.from_secs(4).relative() == "just now")
-    assert(Duration.from_secs(-30).relative() == "30 seconds ago")
-    assert(Duration.from_mins(-1).relative() == "1 minute ago")
-    assert(Duration.from_mins(-3).relative() == "3 minutes ago")
-    assert(Duration.from_days(2).relative() == "in 2 days")
-    assert(Duration.from_days(-400).relative() == "1 year ago")
+    let d_neg = Duration.parse("-45secs") else {
+        assert(false)
+        return
+    }
+    assert(d_neg.as_secs() == -45 && d_neg.is_negative() && !d_neg.is_positive())
+
+    let d_plus = Duration.parse("+150ns") else {
+        assert(false)
+        return
+    }
+    assert(d_plus.as_ns() == 150 && d_plus.is_positive())
 
     assert(Duration.parse("").is_none())
     assert(Duration.parse("-").is_none())
@@ -144,29 +293,74 @@ test "Duration parsing all unit aliases, arithmetic, and invalid inputs" {
     assert(Duration.parse("5lightyears").is_none())
 }
 
-test "DateTime negative pre-1970 timestamps, offsets, and all format tokens" {
-    // 500ms before Unix epoch -> 1969-12-31T23:59:59.500Z
-    let pre = DateTime.from_unix_ms(-500)
-    assert(pre.to_rfc3339() == "1969-12-31T23:59:59.500Z")
-    assert(pre.weekday() == Weekday.Wednesday)
+test "Duration arithmetic, div, compare, clamp, and relative phrases" {
+    let a = Duration.from_mins(20)
+    let b = Duration.from_mins(40)
+    let sum = a.add(&b)
+    assert(sum.as_hours() == 1 && sum.scale(3).as_hours() == 3)
+    assert((sum.div(2) else Duration.zero()).as_mins() == 30)
+    assert(sum.div(0).is_none())
+    assert(sum.sub(&sum).is_zero())
 
-    // Midnight (00:00 -> 12 AM) and Noon (12:00 -> 12 PM)
-    let midnight = DateTime.parse("2027-01-01T00:05:09.007Z") else _ {
+    assert(a.compare(&b) == -1 && b.compare(&a) == 1 && a.compare(&a) == 0)
+    assert(a.min(&b) == a && a.max(&b) == b)
+    assert(Duration.from_mins(5).clamp(&a, &b) == a)
+    assert(Duration.from_mins(90).clamp(&a, &b) == b)
+    assert(Duration.from_mins(30).clamp(&a, &b) == Duration.from_mins(30))
+
+    assert(Duration.zero().to_string() == "0s")
+    assert(Duration.from_secs(4).relative() == "just now")
+    assert(Duration.from_secs(-30).relative() == "30 seconds ago")
+    assert(Duration.from_mins(-1).relative() == "1 minute ago")
+    assert(Duration.from_mins(-3).relative() == "3 minutes ago")
+    assert(Duration.from_days(2).relative() == "in 2 days")
+    assert(Duration.from_days(-400).relative() == "1 year ago")
+}
+
+test "Stopwatch measures monotonic elapsed, lap, and reset accurately" {
+    let mut sw = Stopwatch.start()
+    clock.sleep_ms(12)
+    let lap1 = sw.lap()
+    assert(lap1.as_ms() >= 10)
+
+    clock.sleep_ms(12)
+    let lap2 = sw.lap()
+    let total = sw.elapsed()
+    assert(lap2.as_ms() >= 10)
+    assert(total.as_ns() >= lap1.as_ns() + lap2.as_ns() - 2000000)
+
+    sw.reset()
+    let after_reset = sw.elapsed()
+    assert(after_reset.as_ms() < 10)
+}
+
+test "Offset parsing, ISO and RFC 2822 formatting, and invalid offset rejection" {
+    assert((Offset.parse("Z") else _ { Offset(minutes: 1) }).minutes == 0)
+    assert((Offset.parse("z") else _ { Offset(minutes: 1) }).to_rfc2822() == "+0000")
+
+    let ist = Offset.parse("+05:30") else _ {
         assert(false)
         return
     }
-    assert(
-        midnight.format("YYYY/YY MMMM MMM MM M DD D dddd ddd HH H hh h mm ss SSS A a Z") ==
-            "2027/27 January Jan 01 1 01 1 Friday Fri 00 0 12 12 05 09 007 AM am Z",
-    )
+    assert(ist.minutes == 330 && ist.to_iso() == "+05:30" && ist.to_rfc2822() == "+0530")
 
-    let noon = DateTime.parse("2027-01-01T12:00:00Z") else _ {
+    let est = Offset.parse("-0500") else _ {
         assert(false)
         return
     }
-    assert(noon.format("hh:mm A") == "12:00 PM")
+    assert(est.minutes == -300 && est.to_iso() == "-05:00" && est.to_rfc2822() == "-0500")
 
-    // Timezone offset projections and compact +0200 offset parsing
+    for bad in ["+25:00", "-10:60", "05:00", "+5", "UTC"] {
+        let mut rejected = false
+        let _ = Offset.parse(bad) else _ {
+            rejected = true
+            Offset.utc()
+        }
+        assert(rejected, f"expected offset '{bad}' to fail")
+    }
+}
+
+test "DateTime RFC 3339 parsing and timezone projection across day boundaries" {
     let dt = DateTime.parse("2026-12-29T19:30:45.125Z") else _ {
         assert(false)
         return
@@ -183,22 +377,253 @@ test "DateTime negative pre-1970 timestamps, offsets, and all format tokens" {
         assert(false)
         return
     }
+
     assert(dt.in_offset(est).to_rfc3339() == "2026-12-29T14:30:45.125-05:00")
     assert(dt.in_offset(ist).to_rfc3339() == "2026-12-30T01:00:45.125+05:30")
     assert(dt.in_offset(cet).to_rfc3339() == "2026-12-29T21:30:45.125+02:00")
 
-    // Reject invalid RFC 3339 without offset and invalid offset ranges
-    let mut bad_dt = false
+    let mut bad_no_tz = false
     let _ = DateTime.parse("2026-12-29T19:30:00") else _ {
-        bad_dt = true
+        bad_no_tz = true
         DateTime.from_unix_ms(0)
     }
-    assert(bad_dt)
+    assert(bad_no_tz)
+}
 
-    let mut bad_off = false
-    let _ = Offset.parse("+25:00") else _ {
-        bad_off = true
-        Offset.utc()
+test "DateTime.format covers all 20 format tokens including midnight and noon" {
+    let midnight = DateTime.parse("2027-01-01T00:05:09.007Z") else _ {
+        assert(false)
+        return
     }
-    assert(bad_off)
+    assert(
+        midnight.format("YYYY/YY MMMM MMM MM M DD D dddd ddd HH H hh h mm ss SSS A a Z") ==
+            "2027/27 January Jan 01 1 01 1 Friday Fri 00 0 12 12 05 09 007 AM am Z",
+    )
+
+    let noon = DateTime.parse("2027-01-01T12:00:00Z") else _ {
+        assert(false)
+        return
+    }
+    assert(noon.format("hh:mm A") == "12:00 PM")
+
+    let pm = DateTime.parse("2027-01-01T15:04:05-05:00") else _ {
+        assert(false)
+        return
+    }
+    assert(pm.format("h:mm a Z") == "3:04 pm -05:00")
+}
+
+test "DateTime.parse_format roundtrips 24-hour, month names, and variable-width tokens" {
+    let dt1 = DateTime.parse_format("2026-12-29 19:30:45.125", "YYYY-MM-DD HH:mm:ss.SSS") else err {
+        assert(false, f"parse_format 1 failed: {err}")
+        return
+    }
+    assert(dt1.to_rfc3339() == "2026-12-29T19:30:45.125Z")
+
+    let dt2 = DateTime.parse_format(
+        "Tuesday, December 29, 2026 at 9:05",
+        "dddd, MMMM D, YYYY [at] H:mm",
+    ) else err {
+        assert(false, f"parse_format 2 failed: {err}")
+        return
+    }
+    assert(
+        dt2.year() == 2026 &&
+            dt2.month() == 12 &&
+            dt2.day() == 29 &&
+            dt2.hour() == 9 &&
+            dt2.minute() == 5,
+    )
+    assert(dt2.format("dddd, MMMM D, YYYY [at] H:mm") == "Tuesday, December 29, 2026 at 9:05")
+
+    let dt3 = DateTime.parse_format("5/7/2026", "M/D/YYYY") else err {
+        assert(false, f"parse_format 3 failed: {err}")
+        return
+    }
+    assert(dt3.date().to_iso() == "2026-05-07")
+}
+
+test "DateTime.parse_format handles 12-hour AM/PM midnight and noon edge cases" {
+    let mid = DateTime.parse_format("2026-06-01 12:00 AM", "YYYY-MM-DD hh:mm A") else _ {
+        assert(false)
+        return
+    }
+    assert(mid.hour() == 0 && mid.minute() == 0)
+
+    let after_mid = DateTime.parse_format("2026-06-01 12:30 am", "YYYY-MM-DD hh:mm a") else _ {
+        assert(false)
+        return
+    }
+    assert(after_mid.hour() == 0 && after_mid.minute() == 30)
+
+    let noon = DateTime.parse_format("2026-06-01 12:00 PM", "YYYY-MM-DD hh:mm A") else _ {
+        assert(false)
+        return
+    }
+    assert(noon.hour() == 12 && noon.minute() == 0)
+
+    let aft = DateTime.parse_format("2026-06-01 1:15 pm", "YYYY-MM-DD h:mm a") else _ {
+        assert(false)
+        return
+    }
+    assert(aft.hour() == 13 && aft.minute() == 15)
+
+    let late = DateTime.parse_format("2026-06-01 11:59 PM", "YYYY-MM-DD hh:mm A") else _ {
+        assert(false)
+        return
+    }
+    assert(late.hour() == 23 && late.minute() == 59)
+}
+
+test "DateTime.parse_format handles YY century pivot, Z offsets, and format-parse roundtrip" {
+    let y26 = DateTime.parse_format("26-03-15", "YY-MM-DD") else _ {
+        assert(false)
+        return
+    }
+    assert(y26.year() == 2026)
+
+    let y99 = DateTime.parse_format("99-12-31", "YY-MM-DD") else _ {
+        assert(false)
+        return
+    }
+    assert(y99.year() == 1999)
+
+    let orig = DateTime.parse("2026-12-29T14:30:45.678-05:00") else _ {
+        assert(false)
+        return
+    }
+    let pat = "ddd, MMM DD YYYY hh:mm:ss.SSS A Z"
+    let formatted = orig.format(pat)
+    let parsed = DateTime.parse_format(&formatted, pat) else err {
+        assert(false, f"roundtrip failed for '{formatted}': {err}")
+        return
+    }
+    assert(parsed.unix_ms == orig.unix_ms && parsed.offset.minutes == orig.offset.minutes)
+}
+
+test "DateTime.parse_format rejects mismatched literals, trailing chars, invalid dates, and wrong weekdays" {
+    let bad_cases = [
+        ["2026/12/29", "YYYY-MM-DD"],
+        ["2026-12-29 extra", "YYYY-MM-DD"],
+        ["2026-02-29", "YYYY-MM-DD"],
+        ["Mon, 2026-12-29", "ddd, YYYY-MM-DD"], // Dec 29 2026 is Tuesday, not Monday
+        ["2026-06-01 13:00 PM", "YYYY-MM-DD hh:mm A"],
+        ["2026-06-01 00:00 AM", "YYYY-MM-DD hh:mm A"],
+    ]
+    for pair in &bad_cases {
+        let mut rejected = false
+        let _ = DateTime.parse_format(pair[0], pair[1]) else _ {
+            rejected = true
+            DateTime.from_unix_ms(0)
+        }
+        assert(rejected, f"expected '{pair[0]}' with '{pair[1]}' to fail")
+    }
+}
+
+test "RFC 2822 formatting and parsing roundtrip with numeric and named timezones" {
+    let orig = DateTime.parse("2026-12-29T14:30:45-05:00") else _ {
+        assert(false)
+        return
+    }
+    let rfc = orig.to_rfc2822()
+    assert(rfc == "Tue, 29 Dec 2026 14:30:45 -0500")
+
+    let parsed = DateTime.parse_rfc2822(&rfc) else err {
+        assert(false, f"parse_rfc2822 failed: {err}")
+        return
+    }
+    assert(parsed.unix_ms == orig.unix_ms && parsed.offset.minutes == -300)
+
+    // Named zone (EST) and single-digit day without leading weekday
+    let p2 = DateTime.parse_rfc2822("5 Jan 2026 08:15:00 EST") else err {
+        assert(false, f"parse_rfc2822 EST failed: {err}")
+        return
+    }
+    assert(p2.to_rfc3339() == "2026-01-05T08:15:00-05:00")
+
+    let p3 = DateTime.parse_rfc2822("Thu, 01 Jan 1970 00:00:00 GMT") else err {
+        assert(false, f"parse_rfc2822 GMT failed: {err}")
+        return
+    }
+    assert(p3.unix_ms == 0)
+}
+
+test "RFC 2822 parser rejects wrong weekday, bad month, and malformed strings" {
+    let bad = [
+        "Wed, 29 Dec 2026 14:30:00 -0500", // Dec 29 2026 is Tue
+        "Tue, 31 Feb 2026 14:30:00 -0500",
+        "Tue, 29 Foo 2026 14:30:00 -0500",
+        "not a date",
+    ]
+    for s in &bad {
+        let mut rejected = false
+        let _ = DateTime.parse_rfc2822(s) else _ {
+            rejected = true
+            DateTime.from_unix_ms(0)
+        }
+        assert(rejected, f"expected RFC 2822 '{s}' to fail")
+    }
+}
+
+test "HTTP-date formatting and parsing roundtrip" {
+    let dt = DateTime.parse("2026-12-29T19:30:00Z") else _ {
+        assert(false)
+        return
+    }
+    let hdr = dt.to_http_date()
+    assert(hdr == "Tue, 29 Dec 2026 19:30:00 GMT")
+
+    let parsed = DateTime.parse_http_date(&hdr) else err {
+        assert(false, f"parse_http_date failed: {err}")
+        return
+    }
+    assert(parsed.unix_ms == dt.unix_ms)
+
+    let mut bad = false
+    let _ = DateTime.parse_http_date("definitely not an http date") else _ {
+        bad = true
+        DateTime.from_unix_ms(0)
+    }
+    assert(bad)
+}
+
+test "DateTime calendar anchors preserve local offset" {
+    let dt = DateTime.parse("2026-12-29T14:30:45.500-05:00") else _ {
+        assert(false)
+        return
+    }
+    assert(dt.start_of_day().to_rfc3339() == "2026-12-29T00:00:00-05:00")
+    assert(dt.end_of_day().to_rfc3339() == "2026-12-29T23:59:59.999-05:00")
+    assert(dt.start_of_week().to_rfc3339() == "2026-12-28T00:00:00-05:00")
+    assert(dt.start_of_month().to_rfc3339() == "2026-12-01T00:00:00-05:00")
+    assert(dt.end_of_month().to_rfc3339() == "2026-12-31T23:59:59.999-05:00")
+    assert(dt.start_of_year().to_rfc3339() == "2026-01-01T00:00:00-05:00")
+    assert(dt.quarter() == 4 && dt.iso_week().to_iso() == "2026-W53-2")
+}
+
+test "DateTime truncation preserves local offset" {
+    let dt = DateTime.parse("2026-12-29T14:30:45.678+05:30") else _ {
+        assert(false)
+        return
+    }
+    assert(dt.truncate_to_second().to_rfc3339() == "2026-12-29T14:30:45+05:30")
+    assert(dt.truncate_to_minute().to_rfc3339() == "2026-12-29T14:30:00+05:30")
+    assert(dt.truncate_to_hour().to_rfc3339() == "2026-12-29T14:00:00+05:30")
+    assert(dt.truncate_to_day().to_rfc3339() == "2026-12-29T00:00:00+05:30")
+}
+
+test "DateTime ordering, clamp, is_between, diff, relative_to, and now_utc" {
+    let t1 = DateTime.from_unix_secs(1000)
+    let t2 = DateTime.from_unix_secs(2000)
+    let t3 = DateTime.from_unix_secs(3000)
+
+    assert(t1.compare(&t2) == -1 && t2.compare(&t1) == 1 && t2.compare(&t2) == 0)
+    assert(t1.is_before(&t2) && t3.is_after(&t2))
+    assert(t2.is_between(&t1, &t3) && t1.is_between(&t1, &t3) && !t3.is_between(&t1, &t2))
+    assert(t1.min(&t2) == t1 && t1.max(&t2) == t2)
+    assert(t1.clamp(&t2, &t3) == t2 && t3.clamp(&t1, &t2) == t2 && t2.clamp(&t1, &t3) == t2)
+    assert(t3.diff(&t1) == Duration.from_secs(2000))
+    assert(t1.add(&Duration.from_secs(1000)) == t2 && t3.sub(&Duration.from_secs(1000)) == t2)
+    assert(t1.relative_to(&t2) == "16 minutes ago")
+    assert(DateTime.now_utc().unix_secs() > 1700000000)
 }

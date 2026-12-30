@@ -1,52 +1,103 @@
+import "std/clock"
+
+pub const NS_PER_US: int = 1000
+pub const NS_PER_MS: int = 1000000
+pub const NS_PER_SECOND: int = 1000000000
+pub const NS_PER_MINUTE: int = 60000000000
+pub const NS_PER_HOUR: int = 3600000000000
+pub const NS_PER_DAY: int = 86400000000000
+pub const NS_PER_WEEK: int = 604800000000000
+
 pub const MS_PER_SECOND: int = 1000
 pub const MS_PER_MINUTE: int = 60000
 pub const MS_PER_HOUR: int = 3600000
 pub const MS_PER_DAY: int = 86400000
 pub const MS_PER_WEEK: int = 604800000
 
-/// A signed span of time stored at millisecond precision.
+/// A signed span of time stored at nanosecond precision (covers +/- 292 years).
 pub struct Duration {
-    pub ms: int
+    pub ns: int
 
-    pub fn zero() -> Duration { return Duration(ms: 0) }
+    pub fn zero() -> Duration { return Duration(ns: 0) }
 
-    pub fn from_ms(ms: int) -> Duration { return Duration(ms: ms) }
+    pub fn from_ns(ns: int) -> Duration { return Duration(ns: ns) }
 
-    pub fn from_secs(secs: int) -> Duration { return Duration(ms: secs * MS_PER_SECOND) }
+    pub fn from_us(us: int) -> Duration { return Duration(ns: us * NS_PER_US) }
 
-    pub fn from_mins(mins: int) -> Duration { return Duration(ms: mins * MS_PER_MINUTE) }
+    pub fn from_ms(ms: int) -> Duration { return Duration(ns: ms * NS_PER_MS) }
 
-    pub fn from_hours(hours: int) -> Duration { return Duration(ms: hours * MS_PER_HOUR) }
+    pub fn from_secs(secs: int) -> Duration { return Duration(ns: secs * NS_PER_SECOND) }
 
-    pub fn from_days(days: int) -> Duration { return Duration(ms: days * MS_PER_DAY) }
+    pub fn from_secs_f64(secs: float) -> Duration {
+        return Duration(ns: (secs * (NS_PER_SECOND as float)) as int)
+    }
 
-    pub fn as_ms(&self) -> int { return self.ms }
+    pub fn from_mins(mins: int) -> Duration { return Duration(ns: mins * NS_PER_MINUTE) }
 
-    pub fn as_secs(&self) -> int { return self.ms / MS_PER_SECOND }
+    pub fn from_hours(hours: int) -> Duration { return Duration(ns: hours * NS_PER_HOUR) }
 
-    pub fn as_secs_f64(&self) -> float { return (self.ms as float) / 1000.0 }
+    pub fn from_days(days: int) -> Duration { return Duration(ns: days * NS_PER_DAY) }
 
-    pub fn as_mins(&self) -> int { return self.ms / MS_PER_MINUTE }
+    pub fn from_weeks(weeks: int) -> Duration { return Duration(ns: weeks * NS_PER_WEEK) }
 
-    pub fn as_hours(&self) -> int { return self.ms / MS_PER_HOUR }
+    pub fn as_ns(&self) -> int { return self.ns }
 
-    pub fn as_days(&self) -> int { return self.ms / MS_PER_DAY }
+    pub fn as_us(&self) -> int { return self.ns / NS_PER_US }
 
-    pub fn is_zero(&self) -> bool { return self.ms == 0 }
+    pub fn as_ms(&self) -> int { return self.ns / NS_PER_MS }
 
-    pub fn is_negative(&self) -> bool { return self.ms < 0 }
+    pub fn as_secs(&self) -> int { return self.ns / NS_PER_SECOND }
 
-    pub fn abs(&self) -> Duration { return Duration(ms: self.ms.abs()) }
+    pub fn as_secs_f64(&self) -> float { return (self.ns as float) / (NS_PER_SECOND as float) }
 
-    pub fn negate(&self) -> Duration { return Duration(ms: -self.ms) }
+    pub fn as_mins(&self) -> int { return self.ns / NS_PER_MINUTE }
 
-    pub fn add(&self, other: &Duration) -> Duration { return Duration(ms: self.ms + other.ms) }
+    pub fn as_hours(&self) -> int { return self.ns / NS_PER_HOUR }
 
-    pub fn sub(&self, other: &Duration) -> Duration { return Duration(ms: self.ms - other.ms) }
+    pub fn as_days(&self) -> int { return self.ns / NS_PER_DAY }
 
-    pub fn scale(&self, factor: int) -> Duration { return Duration(ms: self.ms * factor) }
+    pub fn is_zero(&self) -> bool { return self.ns == 0 }
 
-    /// Parses compound duration strings such as `"2h30m15s"`, `"500ms"`, `"1w2d"`, or `"-45s"`.
+    pub fn is_negative(&self) -> bool { return self.ns < 0 }
+
+    pub fn is_positive(&self) -> bool { return self.ns > 0 }
+
+    pub fn abs(&self) -> Duration { return Duration(ns: self.ns.abs()) }
+
+    pub fn negate(&self) -> Duration { return Duration(ns: -self.ns) }
+
+    pub fn add(&self, other: &Duration) -> Duration { return Duration(ns: self.ns + other.ns) }
+
+    pub fn sub(&self, other: &Duration) -> Duration { return Duration(ns: self.ns - other.ns) }
+
+    pub fn scale(&self, factor: int) -> Duration { return Duration(ns: self.ns * factor) }
+
+    pub fn div(&self, divisor: int) -> Duration? {
+        if divisor == 0 { return none }
+        return Duration(ns: self.ns / divisor)
+    }
+
+    pub fn compare(&self, other: &Duration) -> int {
+        if self.ns < other.ns { return -1 }
+        if self.ns > other.ns { return 1 }
+        return 0
+    }
+
+    pub fn min(&self, other: &Duration) -> Duration {
+        return Duration(ns: self.ns.min(other.ns))
+    }
+
+    pub fn max(&self, other: &Duration) -> Duration {
+        return Duration(ns: self.ns.max(other.ns))
+    }
+
+    pub fn clamp(&self, lo: &Duration, hi: &Duration) -> Duration {
+        if self.ns < lo.ns { return Duration(ns: lo.ns) }
+        if self.ns > hi.ns { return Duration(ns: hi.ns) }
+        return Duration(ns: self.ns)
+    }
+
+    /// Parses compound duration strings such as `"2h30m15s"`, `"500ms250us100ns"`, `"250µs"`, `"1w2d"`, or `"-45s"`.
     pub fn parse(text: &str) -> Duration? {
         let s = text.trim()
         if s.is_empty() {
@@ -65,7 +116,7 @@ pub struct Duration {
             return none
         }
 
-        let mut total_ms = 0
+        let mut total_ns = 0
         let mut parts = 0
         while i < bytes.len() {
             if bytes[i] == ' ' {
@@ -83,66 +134,73 @@ pub struct Duration {
             let val = num_str.parse_int() else { return none }
 
             let unit_start = i
-            while i < bytes.len() &&
-                ((bytes[i] >= 'a' && bytes[i] <= 'z') || (bytes[i] >= 'A' && bytes[i] <= 'Z'))
-            {
+            while i < bytes.len() && bytes[i] != ' ' && !(bytes[i] >= '0' && bytes[i] <= '9') {
                 i += 1
             }
             if i == unit_start {
                 return none
             }
-            let unit = (s.slice(unit_start, i) else "").to_lower()
+            let unit_raw = s.slice(unit_start, i) else ""
+            let unit = unit_raw.to_lower()
             let mult = when unit {
-                "ms" { 1 }
-                "s" | "sec" | "secs" { MS_PER_SECOND }
-                "m" | "min" | "mins" { MS_PER_MINUTE }
-                "h" | "hr" | "hrs" { MS_PER_HOUR }
-                "d" | "day" | "days" { MS_PER_DAY }
-                "w" | "wk" | "wks" { MS_PER_WEEK }
+                "ns" { 1 }
+                "us" | "µs" | "μs" { NS_PER_US }
+                "ms" { NS_PER_MS }
+                "s" | "sec" | "secs" { NS_PER_SECOND }
+                "m" | "min" | "mins" { NS_PER_MINUTE }
+                "h" | "hr" | "hrs" { NS_PER_HOUR }
+                "d" | "day" | "days" { NS_PER_DAY }
+                "w" | "wk" | "wks" { NS_PER_WEEK }
                 _ { return none }
             }
-            total_ms += val * mult
+            total_ns += val * mult
             parts += 1
         }
 
         if parts == 0 {
             return none
         }
-        return Duration(ms: negative ? -total_ms : total_ms)
+        return Duration(ns: negative ? -total_ns : total_ns)
     }
 
-    /// Formats concisely as `"2h30m15s"`, `"500ms"`, `"0s"`, or `"-1m30s"`.
+    /// Formats concisely as `"2h30m15s"`, `"500ms250us"`, `"75ns"`, `"0s"`, or `"-1m30s"`.
     pub fn to_string(&self) -> str {
-        if self.ms == 0 {
+        if self.ns == 0 {
             return str("0s")
         }
-        let mut out = self.ms < 0 ? str("-") : str("")
-        let mut rem = self.ms.abs()
-        let days = rem / MS_PER_DAY
-        rem %= MS_PER_DAY
-        let hours = rem / MS_PER_HOUR
-        rem %= MS_PER_HOUR
-        let mins = rem / MS_PER_MINUTE
-        rem %= MS_PER_MINUTE
-        let secs = rem / MS_PER_SECOND
-        rem %= MS_PER_SECOND
+        let mut out = self.ns < 0 ? str("-") : str("")
+        let mut rem = self.ns.abs()
+        let days = rem / NS_PER_DAY
+        rem %= NS_PER_DAY
+        let hours = rem / NS_PER_HOUR
+        rem %= NS_PER_HOUR
+        let mins = rem / NS_PER_MINUTE
+        rem %= NS_PER_MINUTE
+        let secs = rem / NS_PER_SECOND
+        rem %= NS_PER_SECOND
+        let ms = rem / NS_PER_MS
+        rem %= NS_PER_MS
+        let us = rem / NS_PER_US
+        rem %= NS_PER_US
 
         if days > 0 { out.push_str(&f"{days}d") }
         if hours > 0 { out.push_str(&f"{hours}h") }
         if mins > 0 { out.push_str(&f"{mins}m") }
         if secs > 0 { out.push_str(&f"{secs}s") }
-        if rem > 0 { out.push_str(&f"{rem}ms") }
+        if ms > 0 { out.push_str(&f"{ms}ms") }
+        if us > 0 { out.push_str(&f"{us}us") }
+        if rem > 0 { out.push_str(&f"{rem}ns") }
         return out
     }
 
     /// Formats a human-readable relative phrase (`"just now"`, `"3 minutes ago"`, `"in 2 days"`).
     /// Positive means in the future; negative means in the past.
     pub fn relative(&self) -> str {
-        let abs_secs = self.ms.abs() / MS_PER_SECOND
+        let abs_secs = self.ns.abs() / NS_PER_SECOND
         if abs_secs < 5 {
             return str("just now")
         }
-        let past = self.ms < 0
+        let past = self.ns < 0
         let phrase = human_seconds(abs_secs)
         return past ? f"{phrase} ago" : f"in {phrase}"
     }
@@ -175,5 +233,37 @@ fn human_seconds(secs: int) -> str {
 impl Debug for Duration {
     fn string(&self) -> str {
         return self.to_string()
+    }
+}
+
+/// High-resolution monotonic stopwatch backed by `std/clock.monotonic_ns`.
+/// Immune to wall-clock adjustments and NTP jumps.
+pub struct Stopwatch {
+    start_ns: int
+    lap_ns: int
+
+    pub fn start() -> Stopwatch {
+        let now = clock.monotonic_ns()
+        return Stopwatch(start_ns: now, lap_ns: now)
+    }
+
+    /// Total monotonic duration elapsed since `start()` or the last `reset()`.
+    pub fn elapsed(&self) -> Duration {
+        return Duration.from_ns(clock.monotonic_ns() - self.start_ns)
+    }
+
+    /// Duration elapsed since the previous `lap()` (or `start()`/`reset()`), and advances the lap mark.
+    pub fn lap(&mut self) -> Duration {
+        let now = clock.monotonic_ns()
+        let delta = now - self.lap_ns
+        self.lap_ns = now
+        return Duration.from_ns(delta)
+    }
+
+    /// Resets both the stopwatch origin and lap mark to now.
+    pub fn reset(&mut self) {
+        let now = clock.monotonic_ns()
+        self.start_ns = now
+        self.lap_ns = now
     }
 }

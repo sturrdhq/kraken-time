@@ -68,6 +68,14 @@ pub struct Offset {
         let m = abs % 60
         return f"{sign}{h:02}:{m:02}"
     }
+
+    pub fn to_rfc2822(&self) -> str {
+        let sign = self.minutes < 0 ? "-" : "+"
+        let abs = self.minutes.abs()
+        let h = abs / 60
+        let m = abs % 60
+        return f"{sign}{h:02}{m:02}"
+    }
 }
 
 impl Debug for Offset {
@@ -89,6 +97,11 @@ pub struct DateTime {
         return DateTime(unix_ms: unix_ms, offset: Offset.utc())
     }
 
+    /// Creates a UTC `DateTime` from Unix epoch seconds.
+    pub fn from_unix_secs(unix_secs: int) -> DateTime {
+        return DateTime(unix_ms: unix_secs * MS_PER_SECOND, offset: Offset.utc())
+    }
+
     /// Creates a `DateTime` from calendar `Date`, `TimeOfDay`, and `Offset`.
     pub fn from_parts(date: Date, tod: TimeOfDay, offset: Offset) -> DateTime {
         let local_ms = date.to_unix_days() * MS_PER_DAY + tod.to_ms()
@@ -106,7 +119,6 @@ pub struct DateTime {
         } else if let t = s.find(" ") {
             t
         } else {
-            // Allow plain YYYY-MM-DD as UTC midnight
             let d = try Date.parse(s)
             return DateTime.from_parts(d, TimeOfDay.midnight(), Offset.utc())
         }
@@ -131,6 +143,202 @@ pub struct DateTime {
         let tod = try TimeOfDay.parse(time_str)
         let off = try Offset.parse(off_str)
         return DateTime.from_parts(d, tod, off)
+    }
+
+    /// Parses an HTTP-date header (RFC 9110: IMF-fixdate, RFC 850, or asctime) as UTC.
+    pub fn parse_http_date(text: &str) -> DateTime fails str {
+        let ms = clock.parse_http_date(text) else { fail f"invalid HTTP date '{text}'" }
+        return DateTime.from_unix_ms(ms)
+    }
+
+    /// Parses an RFC 2822 / RFC 5322 email timestamp such as `"Tue, 29 Dec 2026 14:30:00 -0500"`.
+    pub fn parse_rfc2822(text: &str) -> DateTime fails str {
+        let mut s = text.trim()
+        let mut expected_wd: Weekday? = none
+        if let comma = s.find(",") {
+            let wd_part = (s.slice(0, comma) else "").trim()
+            let wd = Weekday.parse(wd_part) else {
+                fail f"invalid weekday '{wd_part}' in RFC 2822 date"
+            }
+            expected_wd = wd
+            s = (s.slice(comma + 1, s.len()) else "").trim()
+        }
+
+        let mut tokens: [&str] = []
+        for tok in s.split(" ") {
+            if !tok.is_empty() {
+                tokens.push(tok)
+            }
+        }
+        if tokens.len() != 5 {
+            fail f"invalid RFC 2822 timestamp '{text}'"
+        }
+
+        let day = tokens[0].parse_int() else { fail f"invalid day '{tokens[0]}' in RFC 2822 date" }
+        let month = parse_month_name(tokens[1]) else {
+            fail f"invalid month '{tokens[1]}' in RFC 2822 date"
+        }
+        let year = tokens[2].parse_int() else {
+            fail f"invalid year '{tokens[2]}' in RFC 2822 date"
+        }
+        let date = try Date.new(year, month, day)
+        if let want_wd = expected_wd {
+            if date.weekday() != want_wd {
+                fail f"weekday '{want_wd.short_name()}' does not match date {date.to_iso()}"
+            }
+        }
+        let tod = try TimeOfDay.parse(tokens[3])
+        let off = try parse_rfc2822_tz(tokens[4])
+        return DateTime.from_parts(date, tod, off)
+    }
+
+    /// Parses `text` according to a custom pattern matching `DateTime.format`:
+    /// `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`,
+    /// `HH`, `H`, `hh`, `h`, `mm`, `ss`, `SSS`, `A`, `a`, `Z`.
+    pub fn parse_format(text: &str, pattern: &str) -> DateTime fails str {
+        let mut year = 1970
+        let mut month = 1
+        let mut day = 1
+        let mut hour24: int? = none
+        let mut hour12: int? = none
+        let mut ampm: int? = none // 0 = AM, 1 = PM
+        let mut minute = 0
+        let mut second = 0
+        let mut ms = 0
+        let mut offset = Offset.utc()
+        let mut expected_wd: Weekday? = none
+
+        let mut pi = 0usize
+        let mut ti = 0usize
+        let pn = pattern.len()
+        let tn = text.len()
+
+        while pi < pn {
+            let prest = pattern.slice(pi, pn) else ""
+            if prest.starts_with("[") {
+                if let close = prest.find("]") {
+                    let lit = prest.slice(1, close) else ""
+                    let lit_len = lit.len()
+                    if ti + lit_len > tn || (text.slice(ti, ti + lit_len) else "") != lit {
+                        fail f"expected literal '{lit}' at position {ti} in '{text}'"
+                    }
+                    ti += lit_len
+                    pi += close + 1
+                    continue
+                }
+            }
+            if prest.starts_with("YYYY") {
+                year = try read_digits_exact(text, &mut ti, 4)
+                pi += 4
+            } else if prest.starts_with("YY") {
+                let yy = try read_digits_exact(text, &mut ti, 2)
+                year = yy < 70 ? 2000 + yy : 1900 + yy
+                pi += 2
+            } else if prest.starts_with("MMMM") {
+                let word = try read_alpha(text, &mut ti)
+                month = parse_month_name(&word) else { fail f"invalid month name '{word}'" }
+                pi += 4
+            } else if prest.starts_with("MMM") {
+                let word = try read_alpha_exact(text, &mut ti, 3)
+                month = parse_month_name(&word) else { fail f"invalid short month '{word}'" }
+                pi += 3
+            } else if prest.starts_with("MM") {
+                month = try read_digits_exact(text, &mut ti, 2)
+                pi += 2
+            } else if prest.starts_with("M") {
+                month = try read_digits_range(text, &mut ti, 1, 2)
+                pi += 1
+            } else if prest.starts_with("DD") {
+                day = try read_digits_exact(text, &mut ti, 2)
+                pi += 2
+            } else if prest.starts_with("D") {
+                day = try read_digits_range(text, &mut ti, 1, 2)
+                pi += 1
+            } else if prest.starts_with("dddd") {
+                let word = try read_alpha(text, &mut ti)
+                let wd = Weekday.parse(&word) else { fail f"invalid weekday '{word}'" }
+                expected_wd = wd
+                pi += 4
+            } else if prest.starts_with("ddd") {
+                let word = try read_alpha_exact(text, &mut ti, 3)
+                let wd = Weekday.parse(&word) else { fail f"invalid short weekday '{word}'" }
+                expected_wd = wd
+                pi += 3
+            } else if prest.starts_with("HH") {
+                hour24 = try read_digits_exact(text, &mut ti, 2)
+                pi += 2
+            } else if prest.starts_with("H") {
+                hour24 = try read_digits_range(text, &mut ti, 1, 2)
+                pi += 1
+            } else if prest.starts_with("hh") {
+                hour12 = try read_digits_exact(text, &mut ti, 2)
+                pi += 2
+            } else if prest.starts_with("h") {
+                hour12 = try read_digits_range(text, &mut ti, 1, 2)
+                pi += 1
+            } else if prest.starts_with("mm") {
+                minute = try read_digits_exact(text, &mut ti, 2)
+                pi += 2
+            } else if prest.starts_with("ss") {
+                second = try read_digits_exact(text, &mut ti, 2)
+                pi += 2
+            } else if prest.starts_with("SSS") {
+                ms = try read_digits_exact(text, &mut ti, 3)
+                pi += 3
+            } else if prest.starts_with("A") || prest.starts_with("a") {
+                let mer = (try read_alpha_exact(text, &mut ti, 2)).to_upper()
+                if mer == "AM" {
+                    ampm = 0
+                } else if mer == "PM" {
+                    ampm = 1
+                } else {
+                    fail f"expected AM or PM, got '{mer}'"
+                }
+                pi += 1
+            } else if prest.starts_with("Z") {
+                offset = try read_offset_token(text, &mut ti)
+                pi += 1
+            } else {
+                if ti >= tn {
+                    fail f"input '{text}' ended early while matching pattern '{pattern}'"
+                }
+                let want = pattern.slice(pi, pi + 1) else ""
+                let got = text.slice(ti, ti + 1) else ""
+                if want != got {
+                    fail f"expected '{want}' at position {ti} in '{text}', got '{got}'"
+                }
+                pi += 1
+                ti += 1
+            }
+        }
+
+        if ti != tn {
+            fail f"unexpected trailing characters at position {ti} in '{text}'"
+        }
+
+        let mut final_hour = 0
+        if let h24 = hour24 {
+            final_hour = h24
+        } else if let h12 = hour12 {
+            if h12 < 1 || h12 > 12 {
+                fail f"12-hour value out of range: {h12}"
+            }
+            let is_pm = (ampm else 0) == 1
+            if is_pm {
+                final_hour = h12 == 12 ? 12 : h12 + 12
+            } else {
+                final_hour = h12 == 12 ? 0 : h12
+            }
+        }
+
+        let date = try Date.new(year, month, day)
+        if let want_wd = expected_wd {
+            if date.weekday() != want_wd {
+                fail f"weekday '{want_wd.name()}' does not match date {date.to_iso()}"
+            }
+        }
+        let tod = try TimeOfDay.new(final_hour, minute, second, ms)
+        return DateTime.from_parts(date, tod, offset)
     }
 
     /// Returns the same instant displayed in a different UTC offset.
@@ -167,7 +375,13 @@ pub struct DateTime {
         return TimeOfDay(hour: h, minute: m, second: s, ms: ms)
     }
 
+    pub fn unix_secs(&self) -> int { return self.unix_ms / MS_PER_SECOND }
+
     pub fn weekday(&self) -> Weekday { return self.date().weekday() }
+
+    pub fn iso_week(&self) -> IsoWeek { return self.date().iso_week() }
+
+    pub fn quarter(&self) -> int { return self.date().quarter() }
 
     pub fn year(&self) -> int { return self.date().year }
 
@@ -183,22 +397,117 @@ pub struct DateTime {
 
     pub fn ms(&self) -> int { return self.time().ms }
 
+    pub fn start_of_day(&self) -> DateTime {
+        return DateTime.from_parts(self.date(), TimeOfDay.midnight(), self.offset.copy())
+    }
+
+    pub fn end_of_day(&self) -> DateTime {
+        return DateTime.from_parts(self.date(), TimeOfDay.end_of_day(), self.offset.copy())
+    }
+
+    pub fn start_of_week(&self) -> DateTime {
+        return DateTime.from_parts(
+            self.date().start_of_week(),
+            TimeOfDay.midnight(),
+            self.offset.copy(),
+        )
+    }
+
+    pub fn start_of_month(&self) -> DateTime {
+        return DateTime.from_parts(
+            self.date().start_of_month(),
+            TimeOfDay.midnight(),
+            self.offset.copy(),
+        )
+    }
+
+    pub fn end_of_month(&self) -> DateTime {
+        return DateTime.from_parts(
+            self.date().end_of_month(),
+            TimeOfDay.end_of_day(),
+            self.offset.copy(),
+        )
+    }
+
+    pub fn start_of_year(&self) -> DateTime {
+        return DateTime.from_parts(
+            self.date().start_of_year(),
+            TimeOfDay.midnight(),
+            self.offset.copy(),
+        )
+    }
+
+    pub fn truncate_to_second(&self) -> DateTime {
+        let t = self.time()
+        return DateTime.from_parts(
+            self.date(),
+            TimeOfDay(hour: t.hour, minute: t.minute, second: t.second, ms: 0),
+            self.offset.copy(),
+        )
+    }
+
+    pub fn truncate_to_minute(&self) -> DateTime {
+        let t = self.time()
+        return DateTime.from_parts(
+            self.date(),
+            TimeOfDay(hour: t.hour, minute: t.minute, second: 0, ms: 0),
+            self.offset.copy(),
+        )
+    }
+
+    pub fn truncate_to_hour(&self) -> DateTime {
+        let t = self.time()
+        return DateTime.from_parts(
+            self.date(),
+            TimeOfDay(hour: t.hour, minute: 0, second: 0, ms: 0),
+            self.offset.copy(),
+        )
+    }
+
+    pub fn truncate_to_day(&self) -> DateTime {
+        return self.start_of_day()
+    }
+
     pub fn add(&self, d: &Duration) -> DateTime {
-        return DateTime(unix_ms: self.unix_ms + d.ms, offset: self.offset.copy())
+        return DateTime(unix_ms: self.unix_ms + d.as_ms(), offset: self.offset.copy())
     }
 
     pub fn sub(&self, d: &Duration) -> DateTime {
-        return DateTime(unix_ms: self.unix_ms - d.ms, offset: self.offset.copy())
+        return DateTime(unix_ms: self.unix_ms - d.as_ms(), offset: self.offset.copy())
     }
 
     /// Returns `self - other` as a signed `Duration`.
     pub fn diff(&self, other: &DateTime) -> Duration {
-        return Duration(ms: self.unix_ms - other.unix_ms)
+        return Duration.from_ms(self.unix_ms - other.unix_ms)
+    }
+
+    pub fn compare(&self, other: &DateTime) -> int {
+        if self.unix_ms < other.unix_ms { return -1 }
+        if self.unix_ms > other.unix_ms { return 1 }
+        return 0
     }
 
     pub fn is_before(&self, other: &DateTime) -> bool { return self.unix_ms < other.unix_ms }
 
     pub fn is_after(&self, other: &DateTime) -> bool { return self.unix_ms > other.unix_ms }
+
+    pub fn is_between(&self, start: &DateTime, end: &DateTime) -> bool {
+        return self.unix_ms >= start.unix_ms && self.unix_ms <= end.unix_ms
+    }
+
+    pub fn min(&self, other: &DateTime) -> DateTime {
+        return self.unix_ms <= other.unix_ms ? self.copy() : other.copy()
+    }
+
+    pub fn max(&self, other: &DateTime) -> DateTime {
+        return self.unix_ms >= other.unix_ms ? self.copy() : other.copy()
+    }
+
+    pub fn clamp(&self, lo: &DateTime, hi: &DateTime) -> DateTime {
+        if self.unix_ms < lo.unix_ms { return lo.copy() }
+        if self.unix_ms > hi.unix_ms { return hi.copy() }
+        return self.copy()
+    }
 
     /// Formats a human-readable relative string compared to `now` (`"3 minutes ago"`, `"in 2 days"`).
     pub fn relative_to(&self, now: &DateTime) -> str {
@@ -209,6 +518,14 @@ pub struct DateTime {
         let d = self.date()
         let t = self.time()
         return f"{d.to_iso()}T{t.to_iso()}{self.offset.to_iso()}"
+    }
+
+    pub fn to_rfc2822(&self) -> str {
+        let d = self.date()
+        let t = self.time()
+        let wd = d.weekday().short_name()
+        let mon = month_short_name(d.month)
+        return f"{wd}, {d.day:02} {mon} {d.year:04} {t.hour:02}:{t.minute:02}:{t.second:02} {self.offset.to_rfc2822()}"
     }
 
     pub fn to_http_date(&self) -> str {
@@ -229,6 +546,13 @@ pub struct DateTime {
         let n = pattern.len()
         while i < n {
             let rest = pattern.slice(i, n) else ""
+            if rest.starts_with("[") {
+                if let close = rest.find("]") {
+                    out.push_str(rest.slice(1, close) else "")
+                    i += close + 1
+                    continue
+                }
+            }
             if rest.starts_with("YYYY") {
                 out.push_str(&f"{d.year:04}")
                 i += 4
@@ -302,4 +626,117 @@ pub struct DateTime {
 
 impl Debug for DateTime {
     fn string(&self) -> str { return self.to_rfc3339() }
+}
+
+fn parse_rfc2822_tz(tok: &str) -> Offset fails str {
+    let up = tok.to_upper()
+    if up == "GMT" || up == "UTC" || up == "UT" || up == "Z" {
+        return Offset.utc()
+    }
+    if up == "EST" { return Offset(minutes: -300) }
+    if up == "EDT" { return Offset(minutes: -240) }
+    if up == "CST" { return Offset(minutes: -360) }
+    if up == "CDT" { return Offset(minutes: -300) }
+    if up == "MST" { return Offset(minutes: -420) }
+    if up == "MDT" { return Offset(minutes: -360) }
+    if up == "PST" { return Offset(minutes: -480) }
+    if up == "PDT" { return Offset(minutes: -420) }
+    return try Offset.parse(tok)
+}
+
+fn read_digits_exact(text: &str, pos: &mut usize, count: usize) -> int fails str {
+    let bytes = text.bytes()
+    if *pos + count > bytes.len() {
+        fail f"expected {count} digits at position {*pos} in '{text}'"
+    }
+    let start = *pos
+    let mut k = 0usize
+    while k < count {
+        let b = bytes[start + k]
+        if b < '0' || b > '9' {
+            fail f"expected digit at position {start + k} in '{text}'"
+        }
+        k += 1
+    }
+    *pos = start + count
+    let s = text.slice(start, start + count) else ""
+    return s.parse_int() else { fail f"invalid integer '{s}'" }
+}
+
+fn read_digits_range(text: &str, pos: &mut usize, min_n: usize, max_n: usize) -> int fails str {
+    let bytes = text.bytes()
+    let start = *pos
+    let mut k = 0usize
+    while k < max_n && start + k < bytes.len() {
+        let b = bytes[start + k]
+        if b < '0' || b > '9' { break }
+        k += 1
+    }
+    if k < min_n {
+        fail f"expected at least {min_n} digits at position {start} in '{text}'"
+    }
+    *pos = start + k
+    let s = text.slice(start, start + k) else ""
+    return s.parse_int() else { fail f"invalid integer '{s}'" }
+}
+
+fn read_alpha(text: &str, pos: &mut usize) -> str fails str {
+    let bytes = text.bytes()
+    let start = *pos
+    let mut end = start
+    while end < bytes.len() &&
+        ((bytes[end] >= 'a' && bytes[end] <= 'z') || (bytes[end] >= 'A' && bytes[end] <= 'Z'))
+    {
+        end += 1
+    }
+    if end == start {
+        fail f"expected alphabetic word at position {start} in '{text}'"
+    }
+    *pos = end
+    return (text.slice(start, end) else "").copy()
+}
+
+fn read_alpha_exact(text: &str, pos: &mut usize, count: usize) -> str fails str {
+    let bytes = text.bytes()
+    if *pos + count > bytes.len() {
+        fail f"expected {count} letters at position {*pos} in '{text}'"
+    }
+    let start = *pos
+    let mut k = 0usize
+    while k < count {
+        let b = bytes[start + k]
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) {
+            fail f"expected letter at position {start + k} in '{text}'"
+        }
+        k += 1
+    }
+    *pos = start + count
+    return (text.slice(start, start + count) else "").copy()
+}
+
+fn read_offset_token(text: &str, pos: &mut usize) -> Offset fails str {
+    let bytes = text.bytes()
+    if *pos >= bytes.len() {
+        fail str("missing timezone offset for 'Z' token")
+    }
+    let b0 = bytes[*pos]
+    if b0 == 'Z' || b0 == 'z' {
+        *pos += 1
+        return Offset.utc()
+    }
+    if b0 == '+' || b0 == '-' {
+        let rem = bytes.len() - *pos
+        // Prefer +HH:MM (6 bytes), fall back to +HHMM (5 bytes)
+        if rem >= 6 && bytes[*pos + 3] == ':' {
+            let s = text.slice(*pos, *pos + 6) else ""
+            *pos += 6
+            return try Offset.parse(s)
+        }
+        if rem >= 5 {
+            let s = text.slice(*pos, *pos + 5) else ""
+            *pos += 5
+            return try Offset.parse(s)
+        }
+    }
+    fail f"invalid timezone offset at position {*pos} in '{text}'"
 }
