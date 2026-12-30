@@ -1,4 +1,11 @@
-/// Day of the week (ISO 8601: Monday = 1 through Sunday = 7).
+/// Day of the week following ISO 8601 (Monday = 1 through Sunday = 7).
+///
+/// ```kraken
+/// import { Weekday } from "time"
+///
+/// let day = Weekday.parse("wed") else Weekday.Monday
+/// print(day.name(), day.iso_number()) // Wednesday 3
+/// ```
 pub enum Weekday {
     Monday
     Tuesday
@@ -8,6 +15,7 @@ pub enum Weekday {
     Saturday
     Sunday
 
+    /// Returns the ISO 8601 weekday number (`1` for Monday through `7` for Sunday).
     pub fn iso_number(&self) -> int {
         return when self {
             Monday { 1 }
@@ -20,6 +28,7 @@ pub enum Weekday {
         }
     }
 
+    /// Converts an ISO 8601 weekday number (`1`..=`7`) to a `Weekday`, or returns `none` if out of range.
     pub fn from_iso_number(n: int) -> Weekday? {
         return when n {
             1 { Weekday.Monday }
@@ -33,6 +42,8 @@ pub enum Weekday {
         }
     }
 
+    /// Parses a full or three-letter English weekday name case-insensitively (e.g. `"Mon"`, `"tuesday"`).
+    /// Returns `none` if the input does not match a weekday.
     pub fn parse(text: &str) -> Weekday? {
         let low = text.trim().to_lower()
         return when low {
@@ -47,6 +58,7 @@ pub enum Weekday {
         }
     }
 
+    /// Returns the full English name of the weekday (e.g. `"Monday"`).
     pub fn name(&self) -> &str {
         return when self {
             Monday { "Monday" }
@@ -59,6 +71,7 @@ pub enum Weekday {
         }
     }
 
+    /// Returns the three-letter English abbreviation of the weekday (e.g. `"Mon"`).
     pub fn short_name(&self) -> &str {
         return when self {
             Monday { "Mon" }
@@ -76,12 +89,24 @@ impl Debug for Weekday {
     fn string(&self) -> str { return self.name().copy() }
 }
 
-/// ISO 8601 week date (`YYYY-Www-D`, where week 1 is the week containing the first Thursday of the year).
+/// ISO 8601 week date (`YYYY-Www-D`), where week 1 is the week containing the first Thursday of the year.
+///
+/// ```kraken
+/// import { Date } from "time"
+///
+/// let d = try Date.new(2026, 12, 31)
+/// let iw = d.iso_week()
+/// print(iw.to_iso()) // 2026-W53-4
+/// ```
 pub struct IsoWeek {
+    /// ISO week-numbering year (may differ from the Gregorian calendar year near Jan 1 or Dec 31).
     pub year: int
+    /// ISO week number within `year` (`1`..=`53`).
     pub week: int
+    /// Day of the week within the ISO week.
     pub weekday: Weekday
 
+    /// Formats the week date in ISO 8601 form (`YYYY-Www-D`).
     pub fn to_iso(&self) -> str {
         return f"{self.year:04}-W{self.week:02}-{self.weekday.iso_number()}"
     }
@@ -121,6 +146,7 @@ pub fn days_in_month(year: int, month: int) -> int {
     }
 }
 
+/// Returns the full English name for `month` (`1`..=`12`), or `""` if out of range.
 pub fn month_name(month: int) -> &str {
     return when month {
         1 { "January" }
@@ -139,6 +165,7 @@ pub fn month_name(month: int) -> &str {
     }
 }
 
+/// Returns the three-letter English abbreviation for `month` (`1`..=`12`), or `""` if out of range.
 pub fn month_short_name(month: int) -> &str {
     return when month {
         1 { "Jan" }
@@ -157,6 +184,8 @@ pub fn month_short_name(month: int) -> &str {
     }
 }
 
+/// Parses a full or three-letter English month name case-insensitively into `1`..=`12`.
+/// Returns `none` if the input does not match a month name.
 pub fn parse_month_name(text: &str) -> int? {
     let low = text.trim().to_lower()
     return when low {
@@ -176,13 +205,25 @@ pub fn parse_month_name(text: &str) -> int? {
     }
 }
 
-/// A proleptic Gregorian calendar date without time or timezone.
+/// A proleptic Gregorian calendar date without time of day or timezone.
+///
+/// ```kraken
+/// import { Date } from "time"
+///
+/// let d = try Date.new(2026, 1, 31)
+/// let next = d.add_months(1)
+/// print(next.to_iso()) // 2026-02-28
+/// ```
 pub struct Date {
+    /// Proleptic Gregorian year.
     pub year: int
+    /// Calendar month (`1`..=`12`).
     pub month: int
+    /// Day of the month (`1`..=`31`).
     pub day: int
 
-    /// Validates and constructs a `Date`.
+    /// Validates `year`, `month`, and `day` and constructs a `Date`.
+    /// Fails if `month` is outside `1`..=`12` or `day` is invalid for that month and year.
     pub fn new(year: int, month: int, day: int) -> Date fails str {
         if month < 1 || month > 12 {
             fail f"invalid month {month}"
@@ -194,7 +235,15 @@ pub struct Date {
         return Date(year: year, month: month, day: day)
     }
 
-    /// Constructs a `Date` from an ISO 8601 week date `(iso_year, iso_week, weekday)`.
+    /// Constructs a `Date` from an ISO 8601 week date `(year, week, weekday)`.
+    /// Fails if `week` is outside `1`..=`iso_weeks_in_year(year)`.
+    ///
+    /// ```kraken
+    /// import { Date, Weekday } from "time"
+    ///
+    /// let mon = try Date.from_iso_week(2026, 1, Weekday.Monday)
+    /// print(mon.to_iso()) // 2025-12-29
+    /// ```
     pub fn from_iso_week(year: int, week: int, weekday: Weekday) -> Date fails str {
         let max_w = iso_weeks_in_year(year)
         if week < 1 || week > max_w {
@@ -287,30 +336,37 @@ pub struct Date {
         return sum
     }
 
+    /// Returns the Monday of the ISO 8601 week containing this date.
     pub fn start_of_week(&self) -> Date {
         return self.add_days(1 - self.weekday().iso_number())
     }
 
+    /// Returns the Sunday of the ISO 8601 week containing this date.
     pub fn end_of_week(&self) -> Date {
         return self.add_days(7 - self.weekday().iso_number())
     }
 
+    /// Returns the first day of this date's month.
     pub fn start_of_month(&self) -> Date {
         return Date(year: self.year, month: self.month, day: 1)
     }
 
+    /// Returns the last day of this date's month.
     pub fn end_of_month(&self) -> Date {
         return Date(year: self.year, month: self.month, day: days_in_month(self.year, self.month))
     }
 
+    /// Returns January 1 of this date's year.
     pub fn start_of_year(&self) -> Date {
         return Date(year: self.year, month: 1, day: 1)
     }
 
+    /// Returns December 31 of this date's year.
     pub fn end_of_year(&self) -> Date {
         return Date(year: self.year, month: 12, day: 31)
     }
 
+    /// Returns a new `Date` shifted by `days` (positive for later, negative for earlier).
     pub fn add_days(&self, days: int) -> Date {
         return Date.from_unix_days(self.to_unix_days() + days)
     }
@@ -329,16 +385,19 @@ pub struct Date {
         return Date(year: y, month: m, day: d)
     }
 
+    /// Adds `years` (positive or negative), clamping February 29 to February 28 in non-leap years.
     pub fn add_years(&self, years: int) -> Date {
         let y = self.year + years
         let d = self.day.min(days_in_month(y, self.month))
         return Date(year: y, month: self.month, day: d)
     }
 
+    /// Returns the signed number of days from `self` to `other` (positive if `other` is later).
     pub fn days_until(&self, other: &Date) -> int {
         return other.to_unix_days() - self.to_unix_days()
     }
 
+    /// Compares two dates chronologically, returning `-1`, `0`, or `1`.
     pub fn compare(&self, other: &Date) -> int {
         let a = self.to_unix_days()
         let b = other.to_unix_days()
@@ -347,14 +406,17 @@ pub struct Date {
         return 0
     }
 
+    /// Returns `true` if `self` is strictly earlier than `other`.
     pub fn is_before(&self, other: &Date) -> bool {
         return self.to_unix_days() < other.to_unix_days()
     }
 
+    /// Returns `true` if `self` is strictly later than `other`.
     pub fn is_after(&self, other: &Date) -> bool {
         return self.to_unix_days() > other.to_unix_days()
     }
 
+    /// Formats the date as an ISO 8601 string (`YYYY-MM-DD`).
     pub fn to_iso(&self) -> str {
         return f"{self.year:04}-{self.month:02}-{self.day:02}"
     }
@@ -365,12 +427,24 @@ impl Debug for Date {
 }
 
 /// Clock time within a day (`00:00:00.000` through `23:59:59.999`).
+///
+/// ```kraken
+/// import { TimeOfDay } from "time"
+///
+/// let t = try TimeOfDay.parse("14:30:05.250")
+/// print(t.to_iso(), t.to_ms()) // 14:30:05.250 52205250
+/// ```
 pub struct TimeOfDay {
+    /// Hour of the day (`0`..=`23`).
     pub hour: int
+    /// Minute of the hour (`0`..=`59`).
     pub minute: int
+    /// Second of the minute (`0`..=`59`).
     pub second: int
+    /// Millisecond within the second (`0`..=`999`).
     pub ms: int
 
+    /// Validates all components and constructs a `TimeOfDay`.
     pub fn new(hour: int, minute: int, second: int, ms: int) -> TimeOfDay fails str {
         if hour < 0 || hour > 23 { fail f"invalid hour {hour}" }
         if minute < 0 || minute > 59 { fail f"invalid minute {minute}" }
@@ -379,10 +453,12 @@ pub struct TimeOfDay {
         return TimeOfDay(hour: hour, minute: minute, second: second, ms: ms)
     }
 
+    /// Returns midnight (`00:00:00.000`).
     pub fn midnight() -> TimeOfDay {
         return TimeOfDay(hour: 0, minute: 0, second: 0, ms: 0)
     }
 
+    /// Returns the last millisecond of the day (`23:59:59.999`).
     pub fn end_of_day() -> TimeOfDay {
         return TimeOfDay(hour: 23, minute: 59, second: 59, ms: 999)
     }
@@ -412,6 +488,7 @@ pub struct TimeOfDay {
         return try TimeOfDay.new(h, m, sec, ms)
     }
 
+    /// Returns total milliseconds elapsed since midnight (`0`..=`86399999`).
     pub fn to_ms(&self) -> int {
         return self.hour * MS_PER_HOUR +
             self.minute * MS_PER_MINUTE +
@@ -419,6 +496,7 @@ pub struct TimeOfDay {
             self.ms
     }
 
+    /// Formats as `HH:MM:SS`, or `HH:MM:SS.sss` when milliseconds are non-zero.
     pub fn to_iso(&self) -> str {
         if self.ms == 0 {
             return f"{self.hour:02}:{self.minute:02}:{self.second:02}"

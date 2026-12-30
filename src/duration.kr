@@ -1,96 +1,147 @@
 import "std/clock"
 
+/// Number of nanoseconds in one microsecond (`1_000`).
 pub const NS_PER_US: int = 1000
+/// Number of nanoseconds in one millisecond (`1_000_000`).
 pub const NS_PER_MS: int = 1000000
+/// Number of nanoseconds in one second (`1_000_000_000`).
 pub const NS_PER_SECOND: int = 1000000000
+/// Number of nanoseconds in one minute.
 pub const NS_PER_MINUTE: int = 60000000000
+/// Number of nanoseconds in one hour.
 pub const NS_PER_HOUR: int = 3600000000000
+/// Number of nanoseconds in one 24-hour day.
 pub const NS_PER_DAY: int = 86400000000000
+/// Number of nanoseconds in one 7-day week.
 pub const NS_PER_WEEK: int = 604800000000000
 
+/// Number of milliseconds in one second (`1_000`).
 pub const MS_PER_SECOND: int = 1000
+/// Number of milliseconds in one minute (`60_000`).
 pub const MS_PER_MINUTE: int = 60000
+/// Number of milliseconds in one hour (`3_600_000`).
 pub const MS_PER_HOUR: int = 3600000
+/// Number of milliseconds in one 24-hour day (`86_400_000`).
 pub const MS_PER_DAY: int = 86400000
+/// Number of milliseconds in one 7-day week (`604_800_000`).
 pub const MS_PER_WEEK: int = 604800000
 
 /// A signed span of time stored at nanosecond precision (covers +/- 292 years).
+///
+/// ```kraken
+/// import { Duration } from "time"
+///
+/// let timeout = Duration.from_secs(30).add(&Duration.from_ms(500))
+/// print(timeout.to_string()) // 30s500ms
+/// ```
 pub struct Duration {
+    /// Total signed length of the duration in nanoseconds.
     pub ns: int
 
+    /// Returns a zero-length duration.
     pub fn zero() -> Duration { return Duration(ns: 0) }
 
+    /// Creates a `Duration` from a number of nanoseconds.
     pub fn from_ns(ns: int) -> Duration { return Duration(ns: ns) }
 
+    /// Creates a `Duration` from a number of microseconds.
     pub fn from_us(us: int) -> Duration { return Duration(ns: us * NS_PER_US) }
 
+    /// Creates a `Duration` from a number of milliseconds.
     pub fn from_ms(ms: int) -> Duration { return Duration(ns: ms * NS_PER_MS) }
 
+    /// Creates a `Duration` from a whole number of seconds.
     pub fn from_secs(secs: int) -> Duration { return Duration(ns: secs * NS_PER_SECOND) }
 
+    /// Creates a `Duration` from fractional seconds, truncating toward zero to nanoseconds.
     pub fn from_secs_f64(secs: float) -> Duration {
         return Duration(ns: (secs * (NS_PER_SECOND as float)) as int)
     }
 
+    /// Creates a `Duration` from a number of minutes.
     pub fn from_mins(mins: int) -> Duration { return Duration(ns: mins * NS_PER_MINUTE) }
 
+    /// Creates a `Duration` from a number of hours.
     pub fn from_hours(hours: int) -> Duration { return Duration(ns: hours * NS_PER_HOUR) }
 
+    /// Creates a `Duration` from a number of 24-hour days.
     pub fn from_days(days: int) -> Duration { return Duration(ns: days * NS_PER_DAY) }
 
+    /// Creates a `Duration` from a number of 7-day weeks.
     pub fn from_weeks(weeks: int) -> Duration { return Duration(ns: weeks * NS_PER_WEEK) }
 
+    /// Returns the duration in nanoseconds.
     pub fn as_ns(&self) -> int { return self.ns }
 
+    /// Returns the duration in whole microseconds (truncated toward zero).
     pub fn as_us(&self) -> int { return self.ns / NS_PER_US }
 
+    /// Returns the duration in whole milliseconds (truncated toward zero).
     pub fn as_ms(&self) -> int { return self.ns / NS_PER_MS }
 
+    /// Returns the duration in whole seconds (truncated toward zero).
     pub fn as_secs(&self) -> int { return self.ns / NS_PER_SECOND }
 
+    /// Returns the duration in seconds as a floating-point number.
     pub fn as_secs_f64(&self) -> float { return (self.ns as float) / (NS_PER_SECOND as float) }
 
+    /// Returns the duration in whole minutes (truncated toward zero).
     pub fn as_mins(&self) -> int { return self.ns / NS_PER_MINUTE }
 
+    /// Returns the duration in whole hours (truncated toward zero).
     pub fn as_hours(&self) -> int { return self.ns / NS_PER_HOUR }
 
+    /// Returns the duration in whole 24-hour days (truncated toward zero).
     pub fn as_days(&self) -> int { return self.ns / NS_PER_DAY }
 
+    /// Returns `true` if the duration is exactly zero.
     pub fn is_zero(&self) -> bool { return self.ns == 0 }
 
+    /// Returns `true` if the duration is strictly negative.
     pub fn is_negative(&self) -> bool { return self.ns < 0 }
 
+    /// Returns `true` if the duration is strictly positive.
     pub fn is_positive(&self) -> bool { return self.ns > 0 }
 
+    /// Returns the non-negative magnitude of this duration.
     pub fn abs(&self) -> Duration { return Duration(ns: self.ns.abs()) }
 
+    /// Returns this duration with its sign inverted.
     pub fn negate(&self) -> Duration { return Duration(ns: -self.ns) }
 
+    /// Returns the sum of `self` and `other`.
     pub fn add(&self, other: &Duration) -> Duration { return Duration(ns: self.ns + other.ns) }
 
+    /// Returns `self - other`.
     pub fn sub(&self, other: &Duration) -> Duration { return Duration(ns: self.ns - other.ns) }
 
+    /// Multiplies this duration by an integer `factor`.
     pub fn scale(&self, factor: int) -> Duration { return Duration(ns: self.ns * factor) }
 
+    /// Divides this duration by `divisor` (truncating toward zero), or returns `none` if `divisor == 0`.
     pub fn div(&self, divisor: int) -> Duration? {
         if divisor == 0 { return none }
         return Duration(ns: self.ns / divisor)
     }
 
+    /// Compares two durations, returning `-1`, `0`, or `1`.
     pub fn compare(&self, other: &Duration) -> int {
         if self.ns < other.ns { return -1 }
         if self.ns > other.ns { return 1 }
         return 0
     }
 
+    /// Returns the shorter of `self` and `other`.
     pub fn min(&self, other: &Duration) -> Duration {
         return Duration(ns: self.ns.min(other.ns))
     }
 
+    /// Returns the longer of `self` and `other`.
     pub fn max(&self, other: &Duration) -> Duration {
         return Duration(ns: self.ns.max(other.ns))
     }
 
+    /// Clamps this duration into the inclusive range `[lo, hi]`.
     pub fn clamp(&self, lo: &Duration, hi: &Duration) -> Duration {
         if self.ns < lo.ns { return Duration(ns: lo.ns) }
         if self.ns > hi.ns { return Duration(ns: hi.ns) }
@@ -98,6 +149,15 @@ pub struct Duration {
     }
 
     /// Parses compound duration strings such as `"2h30m15s"`, `"500ms250us100ns"`, `"250µs"`, `"1w2d"`, or `"-45s"`.
+    /// Returns `none` if the input is empty or contains an unknown unit.
+    ///
+    /// ```kraken
+    /// import { Duration } from "time"
+    ///
+    /// if let d = Duration.parse("2h30m15s") {
+    ///     print(d.as_secs()) // 9015
+    /// }
+    /// ```
     pub fn parse(text: &str) -> Duration? {
         let s = text.trim()
         if s.is_empty() {
@@ -238,10 +298,20 @@ impl Debug for Duration {
 
 /// High-resolution monotonic stopwatch backed by `std/clock.monotonic_ns`.
 /// Immune to wall-clock adjustments and NTP jumps.
+///
+/// ```kraken
+/// import "time"
+///
+/// let mut sw = time.stopwatch()
+/// time.sleep(time.ms(10))
+/// let split = sw.lap()
+/// print(split.to_string(), sw.elapsed().to_string())
+/// ```
 pub struct Stopwatch {
     start_ns: int
     lap_ns: int
 
+    /// Starts a new monotonic stopwatch anchored at the current instant.
     pub fn start() -> Stopwatch {
         let now = clock.monotonic_ns()
         return Stopwatch(start_ns: now, lap_ns: now)
@@ -270,29 +340,52 @@ pub struct Stopwatch {
 
 // --- Simple Top-Level Duration & Stopwatch Helpers ---
 
+/// Shorthand for `Duration.from_ns(n)`.
 pub fn ns(n: int) -> Duration { return Duration.from_ns(n) }
 
+/// Shorthand for `Duration.from_us(n)`.
 pub fn us(n: int) -> Duration { return Duration.from_us(n) }
 
+/// Shorthand for `Duration.from_ms(n)`.
 pub fn ms(n: int) -> Duration { return Duration.from_ms(n) }
 
+/// Shorthand for `Duration.from_secs(n)`.
 pub fn secs(n: int) -> Duration { return Duration.from_secs(n) }
 
+/// Shorthand for `Duration.from_mins(n)`.
 pub fn mins(n: int) -> Duration { return Duration.from_mins(n) }
 
+/// Shorthand for `Duration.from_hours(n)`.
 pub fn hours(n: int) -> Duration { return Duration.from_hours(n) }
 
+/// Shorthand for `Duration.from_days(n)`.
 pub fn days(n: int) -> Duration { return Duration.from_days(n) }
 
+/// Shorthand for `Duration.from_weeks(n)`.
 pub fn weeks(n: int) -> Duration { return Duration.from_weeks(n) }
 
 /// Parses a duration string such as `"2h30m"`, `"500ms"`, or `"-10s"`.
+/// Returns `none` if `text` is invalid.
+///
+/// ```kraken
+/// import "time"
+///
+/// if let d = time.duration("1h30m") {
+///     print(d.as_mins()) // 90
+/// }
+/// ```
 pub fn duration(text: &str) -> Duration? { return Duration.parse(text) }
 
 /// Starts a monotonic `Stopwatch`.
 pub fn stopwatch() -> Stopwatch { return Stopwatch.start() }
 
-/// Pauses the current thread for `d` (no-op if `d` is zero or negative).
+/// Pauses the current thread for `d` (truncated to whole milliseconds; no-op if `d` is less than 1 ms).
+///
+/// ```kraken
+/// import "time"
+///
+/// time.sleep(time.ms(50))
+/// ```
 pub fn sleep(d: Duration) {
     let millis = d.as_ms()
     if millis > 0 {

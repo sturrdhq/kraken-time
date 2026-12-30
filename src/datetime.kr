@@ -1,15 +1,27 @@
 import "std/clock"
 
 /// A fixed UTC timezone offset in minutes (for example `+05:30` = `330`, `-05:00` = `-300`).
+///
+/// ```kraken
+/// import { Offset } from "time"
+///
+/// let ist = try Offset.from_hm(5, 30)
+/// print(ist.to_iso(), ist.to_rfc2822()) // +05:30 +0530
+/// ```
 pub struct Offset {
+    /// Signed offset from UTC in minutes.
     pub minutes: int
 
+    /// Returns the zero UTC offset (`+00:00`).
     pub fn utc() -> Offset { return Offset(minutes: 0) }
 
+    /// Builds a fixed UTC offset from a signed number of whole hours (`-24`..=`24`).
     pub fn hours(h: int) -> Offset fails str {
         return try Offset.from_hm(h, 0)
     }
 
+    /// Builds a fixed UTC offset from signed hours `h` and unsigned minutes `m` (`0`..=`59`).
+    /// The minute component follows the sign of `h` (so `from_hm(-3, 30)` yields `-03:30`).
     pub fn from_hm(h: int, m: int) -> Offset fails str {
         if m < 0 || m > 59 {
             fail f"invalid offset minutes {m}"
@@ -58,6 +70,7 @@ pub struct Offset {
         return Offset(minutes: sign * (h * 60 + m))
     }
 
+    /// Formats the offset in ISO 8601 form (`"Z"` for UTC, otherwise `"+HH:MM"` or `"-HH:MM"`).
     pub fn to_iso(&self) -> str {
         if self.minutes == 0 {
             return str("Z")
@@ -69,6 +82,7 @@ pub struct Offset {
         return f"{sign}{h:02}:{m:02}"
     }
 
+    /// Formats the offset in RFC 2822 numeric form (`"+HHMM"` or `"-HHMM"`).
     pub fn to_rfc2822(&self) -> str {
         let sign = self.minutes < 0 ? "-" : "+"
         let abs = self.minutes.abs()
@@ -82,9 +96,19 @@ impl Debug for Offset {
     fn string(&self) -> str { return self.to_iso() }
 }
 
-/// An instant in time paired with a fixed UTC offset for local calendar projection.
+/// An instant in time stored at millisecond precision, paired with a fixed UTC offset for local calendar projection.
+///
+/// ```kraken
+/// import "time"
+///
+/// let dt = try time.parse("2026-12-29T19:30:00Z")
+/// let ny = dt.in_offset(try time.offset(-5))
+/// print(ny.iso()) // 2026-12-29T14:30:00-05:00
+/// ```
 pub struct DateTime {
+    /// Milliseconds since the Unix epoch (`1970-01-01T00:00:00Z`), negative for earlier instants.
     pub unix_ms: int
+    /// Fixed UTC offset used when projecting this instant to local date and time fields.
     pub offset: Offset
 
     /// Current UTC time.
@@ -109,7 +133,8 @@ pub struct DateTime {
         return DateTime(unix_ms: utc_ms, offset: offset)
     }
 
-    /// Parses RFC 3339 / ISO 8601 timestamps such as `"2026-12-29T19:30:00Z"` or `"2026-12-29T14:30:00-05:00"`.
+    /// Parses an RFC 3339 / ISO 8601 timestamp (`"2026-12-29T19:30:00Z"`, `"2026-12-29T14:30:00-05:00"`)
+    /// or a bare date (`"2026-12-29"`, interpreted as midnight UTC).
     pub fn parse(text: &str) -> DateTime fails str {
         let s = text.trim()
         let sep = if let t = s.find("T") {
@@ -194,7 +219,14 @@ pub struct DateTime {
 
     /// Parses `text` according to a custom pattern matching `DateTime.format`:
     /// `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`, `dddd`, `ddd`,
-    /// `HH`, `H`, `hh`, `h`, `mm`, `ss`, `SSS`, `A`, `a`, `Z`.
+    /// `HH`, `H`, `hh`, `h`, `mm`, `ss`, `SSS`, `A`, `a`, `Z`, and `[literal]` escapes.
+    ///
+    /// ```kraken
+    /// import { DateTime } from "time"
+    ///
+    /// let dt = try DateTime.parse_format("Dec 29, 2026 02:30 PM", "MMM DD, YYYY hh:mm A")
+    /// print(dt.iso()) // 2026-12-29T14:30:00Z
+    /// ```
     pub fn parse_format(text: &str, pattern: &str) -> DateTime fails str {
         let mut year = 1970
         let mut month = 1
@@ -350,6 +382,7 @@ pub struct DateTime {
         return self.unix_ms + self.offset.minutes * MS_PER_MINUTE
     }
 
+    /// Returns the local calendar `Date` in this timestamp's offset.
     pub fn date(&self) -> Date {
         let local = self.local_ms()
         let mut days = local / MS_PER_DAY
@@ -360,6 +393,7 @@ pub struct DateTime {
         return Date.from_unix_days(days)
     }
 
+    /// Returns the local `TimeOfDay` in this timestamp's offset.
     pub fn time(&self) -> TimeOfDay {
         let local = self.local_ms()
         let mut rem = local % MS_PER_DAY
@@ -375,36 +409,50 @@ pub struct DateTime {
         return TimeOfDay(hour: h, minute: m, second: s, ms: ms)
     }
 
+    /// Returns whole seconds since the Unix epoch (truncated toward zero).
     pub fn unix_secs(&self) -> int { return self.unix_ms / MS_PER_SECOND }
 
+    /// Returns the local `Weekday` in this timestamp's offset.
     pub fn weekday(&self) -> Weekday { return self.date().weekday() }
 
+    /// Returns the local ISO 8601 week date in this timestamp's offset.
     pub fn iso_week(&self) -> IsoWeek { return self.date().iso_week() }
 
+    /// Returns the local calendar quarter (`1`..=`4`).
     pub fn quarter(&self) -> int { return self.date().quarter() }
 
+    /// Returns the local calendar year.
     pub fn year(&self) -> int { return self.date().year }
 
+    /// Returns the local calendar month (`1`..=`12`).
     pub fn month(&self) -> int { return self.date().month }
 
+    /// Returns the local day of the month (`1`..=`31`).
     pub fn day(&self) -> int { return self.date().day }
 
+    /// Returns the local hour (`0`..=`23`).
     pub fn hour(&self) -> int { return self.time().hour }
 
+    /// Returns the local minute (`0`..=`59`).
     pub fn minute(&self) -> int { return self.time().minute }
 
+    /// Returns the local second (`0`..=`59`).
     pub fn second(&self) -> int { return self.time().second }
 
+    /// Returns the millisecond component (`0`..=`999`).
     pub fn ms(&self) -> int { return self.time().ms }
 
+    /// Returns `00:00:00.000` on the same local date, preserving `offset`.
     pub fn start_of_day(&self) -> DateTime {
         return DateTime.from_parts(self.date(), TimeOfDay.midnight(), self.offset.copy())
     }
 
+    /// Returns `23:59:59.999` on the same local date, preserving `offset`.
     pub fn end_of_day(&self) -> DateTime {
         return DateTime.from_parts(self.date(), TimeOfDay.end_of_day(), self.offset.copy())
     }
 
+    /// Returns midnight on Monday of the local ISO week, preserving `offset`.
     pub fn start_of_week(&self) -> DateTime {
         return DateTime.from_parts(
             self.date().start_of_week(),
@@ -413,6 +461,7 @@ pub struct DateTime {
         )
     }
 
+    /// Returns midnight on the first day of the local month, preserving `offset`.
     pub fn start_of_month(&self) -> DateTime {
         return DateTime.from_parts(
             self.date().start_of_month(),
@@ -421,6 +470,7 @@ pub struct DateTime {
         )
     }
 
+    /// Returns `23:59:59.999` on the last day of the local month, preserving `offset`.
     pub fn end_of_month(&self) -> DateTime {
         return DateTime.from_parts(
             self.date().end_of_month(),
@@ -429,6 +479,7 @@ pub struct DateTime {
         )
     }
 
+    /// Returns midnight on January 1 of the local year, preserving `offset`.
     pub fn start_of_year(&self) -> DateTime {
         return DateTime.from_parts(
             self.date().start_of_year(),
@@ -437,6 +488,7 @@ pub struct DateTime {
         )
     }
 
+    /// Clears milliseconds to zero while preserving `offset`.
     pub fn truncate_to_second(&self) -> DateTime {
         let t = self.time()
         return DateTime.from_parts(
@@ -446,6 +498,7 @@ pub struct DateTime {
         )
     }
 
+    /// Clears seconds and milliseconds to zero while preserving `offset`.
     pub fn truncate_to_minute(&self) -> DateTime {
         let t = self.time()
         return DateTime.from_parts(
@@ -455,6 +508,7 @@ pub struct DateTime {
         )
     }
 
+    /// Clears minutes, seconds, and milliseconds to zero while preserving `offset`.
     pub fn truncate_to_hour(&self) -> DateTime {
         let t = self.time()
         return DateTime.from_parts(
@@ -464,14 +518,17 @@ pub struct DateTime {
         )
     }
 
+    /// Truncates to local midnight (alias for `start_of_day`), preserving `offset`.
     pub fn truncate_to_day(&self) -> DateTime {
         return self.start_of_day()
     }
 
+    /// Adds `d` (at millisecond precision) to this instant, preserving `offset`.
     pub fn add(&self, d: &Duration) -> DateTime {
         return DateTime(unix_ms: self.unix_ms + d.as_ms(), offset: self.offset.copy())
     }
 
+    /// Subtracts `d` (at millisecond precision) from this instant, preserving `offset`.
     pub fn sub(&self, d: &Duration) -> DateTime {
         return DateTime(unix_ms: self.unix_ms - d.as_ms(), offset: self.offset.copy())
     }
@@ -501,28 +558,35 @@ pub struct DateTime {
         return Duration.from_ms(self.unix_ms - other.unix_ms)
     }
 
+    /// Compares two instants by Unix timestamp, returning `-1`, `0`, or `1`.
     pub fn compare(&self, other: &DateTime) -> int {
         if self.unix_ms < other.unix_ms { return -1 }
         if self.unix_ms > other.unix_ms { return 1 }
         return 0
     }
 
+    /// Returns `true` if `self` occurs strictly before `other`.
     pub fn is_before(&self, other: &DateTime) -> bool { return self.unix_ms < other.unix_ms }
 
+    /// Returns `true` if `self` occurs strictly after `other`.
     pub fn is_after(&self, other: &DateTime) -> bool { return self.unix_ms > other.unix_ms }
 
+    /// Returns `true` if `self` falls within the inclusive interval `[start, end]`.
     pub fn is_between(&self, start: &DateTime, end: &DateTime) -> bool {
         return self.unix_ms >= start.unix_ms && self.unix_ms <= end.unix_ms
     }
 
+    /// Returns the earlier of `self` and `other`.
     pub fn min(&self, other: &DateTime) -> DateTime {
         return self.unix_ms <= other.unix_ms ? self.copy() : other.copy()
     }
 
+    /// Returns the later of `self` and `other`.
     pub fn max(&self, other: &DateTime) -> DateTime {
         return self.unix_ms >= other.unix_ms ? self.copy() : other.copy()
     }
 
+    /// Clamps this instant into the inclusive range `[lo, hi]`.
     pub fn clamp(&self, lo: &DateTime, hi: &DateTime) -> DateTime {
         if self.unix_ms < lo.unix_ms { return lo.copy() }
         if self.unix_ms > hi.unix_ms { return hi.copy() }
@@ -534,12 +598,14 @@ pub struct DateTime {
         return self.diff(now).relative()
     }
 
+    /// Formats the timestamp as RFC 3339 / ISO 8601 (`YYYY-MM-DDTHH:MM:SS[.sss](Z|±HH:MM)`).
     pub fn to_rfc3339(&self) -> str {
         let d = self.date()
         let t = self.time()
         return f"{d.to_iso()}T{t.to_iso()}{self.offset.to_iso()}"
     }
 
+    /// Formats the timestamp as RFC 2822 / RFC 5322 email date (e.g. `"Tue, 29 Dec 2026 14:30:45 -0500"`).
     pub fn to_rfc2822(&self) -> str {
         let d = self.date()
         let t = self.time()
@@ -548,12 +614,22 @@ pub struct DateTime {
         return f"{wd}, {d.day:02} {mon} {d.year:04} {t.hour:02}:{t.minute:02}:{t.second:02} {self.offset.to_rfc2822()}"
     }
 
+    /// Formats the instant as an RFC 9110 HTTP GMT date header (e.g. `"Tue, 29 Dec 2026 19:30:00 GMT"`).
     pub fn to_http_date(&self) -> str {
         return clock.http_date(self.unix_ms)
     }
 
     /// Formats using tokens: `YYYY`, `YY`, `MMMM`, `MMM`, `MM`, `M`, `DD`, `D`,
-    /// `dddd`, `ddd`, `HH`, `H`, `hh`, `h`, `mm`, `ss`, `SSS`, `A`, `a`, `Z`.
+    /// `dddd`, `ddd`, `HH`, `H`, `hh`, `h`, `mm`, `ss`, `SSS`, `A`, `a`, `Z`,
+    /// and `[literal]` to escape literal text.
+    ///
+    /// ```kraken
+    /// import "time"
+    ///
+    /// let dt = try time.parse("2026-12-29T14:30:00-05:00")
+    /// print(dt.format("ddd, MMM D, YYYY [at] h:mm A Z"))
+    /// // Tue, Dec 29, 2026 at 2:30 PM -05:00
+    /// ```
     pub fn format(&self, pattern: &str) -> str {
         let d = self.date()
         let t = self.time()
@@ -763,7 +839,15 @@ fn read_offset_token(text: &str, pos: &mut usize) -> Offset fails str {
 
 // --- Simple Top-Level Date & DateTime Helpers ---
 
-/// Current UTC time.
+/// Returns the current UTC `DateTime`.
+///
+/// ```kraken
+/// import "time"
+///
+/// let now = time.now()
+/// let due = now.plus(time.days(3))
+/// print(due.iso(), due.ago())
+/// ```
 pub fn now() -> DateTime { return DateTime.now_utc() }
 
 /// Today's UTC calendar date.
@@ -776,6 +860,13 @@ pub fn unix(secs: int) -> DateTime { return DateTime.from_unix_secs(secs) }
 pub fn unix_ms(ms: int) -> DateTime { return DateTime.from_unix_ms(ms) }
 
 /// Parses an RFC 3339 / ISO 8601 timestamp or `YYYY-MM-DD` date.
+///
+/// ```kraken
+/// import "time"
+///
+/// let dt = try time.parse("2026-12-29T19:30:00Z")
+/// print(dt.year(), dt.month(), dt.day()) // 2026 12 29
+/// ```
 pub fn parse(text: &str) -> DateTime fails str { return try DateTime.parse(text) }
 
 /// Parses a timestamp using a custom format pattern (`YYYY`, `MM`, `DD`, `HH`, `mm`, `ss`, etc.).
@@ -784,6 +875,13 @@ pub fn parse_format(text: &str, pattern: &str) -> DateTime fails str {
 }
 
 /// Validates and builds a calendar `Date`.
+///
+/// ```kraken
+/// import "time"
+///
+/// let d = try time.date(2026, 12, 29)
+/// print(d.weekday().name()) // Tuesday
+/// ```
 pub fn date(year: int, month: int, day: int) -> Date fails str {
     return try Date.new(year, month, day)
 }
