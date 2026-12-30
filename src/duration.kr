@@ -267,3 +267,35 @@ pub struct Stopwatch {
         self.lap_ns = now
     }
 }
+
+// --- Simple Top-Level Duration & Stopwatch Helpers ---
+
+pub fn ns(n: int) -> Duration { return Duration.from_ns(n) }
+
+pub fn us(n: int) -> Duration { return Duration.from_us(n) }
+
+pub fn ms(n: int) -> Duration { return Duration.from_ms(n) }
+
+pub fn secs(n: int) -> Duration { return Duration.from_secs(n) }
+
+pub fn mins(n: int) -> Duration { return Duration.from_mins(n) }
+
+pub fn hours(n: int) -> Duration { return Duration.from_hours(n) }
+
+pub fn days(n: int) -> Duration { return Duration.from_days(n) }
+
+pub fn weeks(n: int) -> Duration { return Duration.from_weeks(n) }
+
+/// Parses a duration string such as `"2h30m"`, `"500ms"`, or `"-10s"`.
+pub fn duration(text: &str) -> Duration? { return Duration.parse(text) }
+
+/// Starts a monotonic `Stopwatch`.
+pub fn stopwatch() -> Stopwatch { return Stopwatch.start() }
+
+/// Pauses the current thread for `d` (no-op if `d` is zero or negative).
+pub fn sleep(d: Duration) {
+    let millis = d.as_ms()
+    if millis > 0 {
+        clock.sleep_ms(millis)
+    }
+}

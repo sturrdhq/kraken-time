@@ -627,3 +627,31 @@ test "DateTime ordering, clamp, is_between, diff, relative_to, and now_utc" {
     assert(t1.relative_to(&t2) == "16 minutes ago")
     assert(DateTime.now_utc().unix_secs() > 1700000000)
 }
+
+test "everyday API: time.now, today, parse, date, offset, plus, minus, ago, stopwatch, and sleep" {
+    let now = time.now()
+    assert(now.unix_secs() > 1700000000)
+    assert(time.today().year >= 2026)
+
+    let dt = time.parse("2026-12-29T19:30:00Z") else _ {
+        assert(false)
+        return
+    }
+    let ny = dt.in_offset(time.offset(-5) else _ { Offset.utc() })
+    assert(ny.iso() == "2026-12-29T14:30:00-05:00")
+
+    let later = dt.plus(time.hours(2)).plus(time.mins(30)).minus(time.secs(15))
+    assert(later.iso() == "2026-12-29T21:59:45Z")
+
+    assert(
+        (time.date(2026, 12, 29) else _ { Date(year: 0, month: 1, day: 1) }).to_iso() ==
+            "2026-12-29",
+    )
+    assert(time.unix(1000).unix_ms == 1000000 && time.unix_ms(2500).unix_ms == 2500)
+    assert((time.duration("1h30m") else Duration.zero()) == time.mins(90))
+    assert(now.minus(time.mins(5)).ago() == "5 minutes ago")
+
+    let sw = time.stopwatch()
+    time.sleep(time.ms(10))
+    assert(sw.elapsed().as_ms() >= 8)
+}

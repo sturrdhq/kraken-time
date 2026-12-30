@@ -476,6 +476,26 @@ pub struct DateTime {
         return DateTime(unix_ms: self.unix_ms - d.as_ms(), offset: self.offset.copy())
     }
 
+    /// Value-taking shorthand for `add`: `dt.plus(time.hours(2))`.
+    pub fn plus(&self, d: Duration) -> DateTime {
+        return self.add(&d)
+    }
+
+    /// Value-taking shorthand for `sub`: `dt.minus(time.mins(30))`.
+    pub fn minus(&self, d: Duration) -> DateTime {
+        return self.sub(&d)
+    }
+
+    /// Returns a human-readable relative string compared to `time.now()` (e.g. `"3 minutes ago"`, `"in 2 days"`).
+    pub fn ago(&self) -> str {
+        return self.relative_to(&DateTime.now_utc())
+    }
+
+    /// Short alias for `to_rfc3339()`.
+    pub fn iso(&self) -> str {
+        return self.to_rfc3339()
+    }
+
     /// Returns `self - other` as a signed `Duration`.
     pub fn diff(&self, other: &DateTime) -> Duration {
         return Duration.from_ms(self.unix_ms - other.unix_ms)
@@ -739,4 +759,36 @@ fn read_offset_token(text: &str, pos: &mut usize) -> Offset fails str {
         }
     }
     fail f"invalid timezone offset at position {*pos} in '{text}'"
+}
+
+// --- Simple Top-Level Date & DateTime Helpers ---
+
+/// Current UTC time.
+pub fn now() -> DateTime { return DateTime.now_utc() }
+
+/// Today's UTC calendar date.
+pub fn today() -> Date { return DateTime.now_utc().date() }
+
+/// Creates a UTC `DateTime` from Unix epoch seconds.
+pub fn unix(secs: int) -> DateTime { return DateTime.from_unix_secs(secs) }
+
+/// Creates a UTC `DateTime` from Unix epoch milliseconds.
+pub fn unix_ms(ms: int) -> DateTime { return DateTime.from_unix_ms(ms) }
+
+/// Parses an RFC 3339 / ISO 8601 timestamp or `YYYY-MM-DD` date.
+pub fn parse(text: &str) -> DateTime fails str { return try DateTime.parse(text) }
+
+/// Parses a timestamp using a custom format pattern (`YYYY`, `MM`, `DD`, `HH`, `mm`, `ss`, etc.).
+pub fn parse_format(text: &str, pattern: &str) -> DateTime fails str {
+    return try DateTime.parse_format(text, pattern)
+}
+
+/// Validates and builds a calendar `Date`.
+pub fn date(year: int, month: int, day: int) -> Date fails str {
+    return try Date.new(year, month, day)
+}
+
+/// Builds a fixed UTC offset in whole hours (e.g. `time.offset(-5)` for `-05:00`).
+pub fn offset(hours: int) -> Offset fails str {
+    return try Offset.hours(hours)
 }
