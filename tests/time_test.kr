@@ -655,3 +655,73 @@ test "everyday API: time.now, today, parse, date, offset, plus, minus, ago, stop
     time.sleep(time.ms(10))
     assert(sw.elapsed().as_ms() >= 8)
 }
+
+test "text from outside never stops the program" {
+    for text in ["99999999999w", "9223372036854775807h", "9999999999999999999s", "200000d200000d"] {
+        assert(Duration.parse(text).is_none(), text)
+    }
+    for text in [
+        "99999999999999-01-01", "300000000000-01-01T00:00:00Z", "26-01-05", "+2026-+01-+01",
+        "2026-01-02T+3:+4:+5Z", "2026-01-02T03:04:05++5:30",
+    ] {
+        let d = DateTime.parse(text) else _ { continue }
+        assert(false, f"{text} became {d.iso()}")
+    }
+}
+
+test "years that are far apart" {
+    let old = DateTime.parse("0001-01-01T00:00:00Z") else err {
+        assert(false, err)
+        return
+    }
+    let new = DateTime.parse("999999-12-31T23:59:59Z") else err {
+        assert(false, err)
+        return
+    }
+    assert(old.relative_to(&DateTime.from_unix_ms(0)) == "1970 years ago")
+    assert(new.diff(&old).as_days() == 106751, "the longest `Duration`")
+    assert(old.diff(&new).as_days() == -106751)
+}
+
+test "almost a year isn't 0 years" {
+    assert(Duration.from_days(359).relative() == "in 11 months")
+    assert(Duration.from_days(-362).relative() == "11 months ago")
+    assert(Duration.from_days(-365).relative() == "1 year ago")
+}
+
+test "seconds before 1970 are rounded down, as all others" {
+    assert(DateTime.from_unix_ms(-1).unix_secs() == -1)
+    assert(DateTime.from_unix_ms(-1000).unix_secs() == -1)
+    assert(DateTime.from_unix_ms(-1001).unix_secs() == -2)
+    assert(DateTime.from_unix_ms(1999).unix_secs() == 1)
+}
+
+test "characters with several bytes in a pattern" {
+    let t = DateTime.from_unix_ms(0)
+    assert(t.format("YYYY – MM") == "1970 – 01")
+    assert(t.format("YYYY年M月") == "1970年1月")
+    let back = DateTime.parse_format("1970年1月", "YYYY年M月") else err {
+        assert(false, err)
+        return
+    }
+    assert(back.unix_ms == 0)
+    let _ = DateTime.parse_format("1970 — 01", "YYYY – MM") else _ { return }
+    assert(false, "another dash was accepted")
+}
+
+test "time zones as PostgreSQL and mail programs write them" {
+    let a = DateTime.parse("2026-01-02 03:04:05+00") else err {
+        assert(false, err)
+        return
+    }
+    assert(a.iso() == "2026-01-02T03:04:05Z")
+    let b = DateTime.parse_rfc2822("Tue, 1 Jul 2003 10:52:37 +0200 (CEST)") else err {
+        assert(false, err)
+        return
+    }
+    assert(b.iso() == "2003-07-01T10:52:37+02:00")
+}
+
+test "seconds with a fraction are rounded" {
+    assert(Duration.from_secs_f64(2.3).as_ns() == 2300000000)
+}

@@ -32,3 +32,7 @@ fn main() fails str {
 
 - **Simple front door:** `time.now()`, `time.today()`, `time.parse(s)`, `time.date(y, m, d)`, `time.offset(h)`, `time.ns/us/ms/secs/mins/hours/days/weeks`, `time.duration(s)`, `time.stopwatch()`, `time.sleep(d)`, `dt.plus(d)` / `dt.minus(d)`, `dt.ago()`, `dt.iso()`.
 - **Full calendar & codec coverage:** nanosecond `Duration`, monotonic `Stopwatch`, `IsoWeek` (`iso_week`, `Date.from_iso_week`), custom `.format(...)` / `.parse_format(...)` (including `[literal]` escaping), RFC 3339, RFC 2822, HTTP-date, truncation, clamping, and pre-1970 calendar arithmetic.
+
+## License
+
+[MIT](LICENSE)

@@ -55,7 +55,7 @@ pub struct Duration {
 
     /// Creates a `Duration` from fractional seconds, truncating toward zero to nanoseconds.
     pub fn from_secs_f64(secs: float) -> Duration {
-        return Duration(ns: (secs * (NS_PER_SECOND as float)) as int)
+        return Duration(ns: (secs * (NS_PER_SECOND as float)).round() as int)
     }
 
     /// Creates a `Duration` from a number of minutes.
@@ -149,7 +149,7 @@ pub struct Duration {
     }
 
     /// Parses compound duration strings such as `"2h30m15s"`, `"500ms250us100ns"`, `"250µs"`, `"1w2d"`, or `"-45s"`.
-    /// Returns `none` if the input is empty or contains an unknown unit.
+    /// Returns `none` if the input is empty, contains an unknown unit, or is longer than the 292 years that fit.
     ///
     /// ```kraken
     /// import { Duration } from "time"
@@ -213,7 +213,8 @@ pub struct Duration {
                 "w" | "wk" | "wks" { NS_PER_WEEK }
                 _ { return none }
             }
-            total_ns += val * mult
+            let ns = val.checked_mul(mult) else { return none }
+            total_ns = total_ns.checked_add(ns) else { return none }
             parts += 1
         }
 
@@ -256,14 +257,18 @@ pub struct Duration {
     /// Formats a human-readable relative phrase (`"just now"`, `"3 minutes ago"`, `"in 2 days"`).
     /// Positive means in the future; negative means in the past.
     pub fn relative(&self) -> str {
-        let abs_secs = self.ns.abs() / NS_PER_SECOND
-        if abs_secs < 5 {
-            return str("just now")
-        }
-        let past = self.ns < 0
-        let phrase = human_seconds(abs_secs)
-        return past ? f"{phrase} ago" : f"in {phrase}"
+        return relative_secs(self.ns / NS_PER_SECOND)
     }
+}
+
+/// The phrase for so many seconds from now, or before now if it is negative.
+fn relative_secs(secs: int) -> str {
+    let abs_secs = secs.abs()
+    if abs_secs < 5 {
+        return str("just now")
+    }
+    let phrase = human_seconds(abs_secs)
+    return secs < 0 ? f"{phrase} ago" : f"in {phrase}"
 }
 
 fn human_seconds(secs: int) -> str {
@@ -282,8 +287,8 @@ fn human_seconds(secs: int) -> str {
     if days < 30 {
         return days == 1 ? str("1 day") : f"{days} days"
     }
-    let months = days / 30
-    if months < 12 {
+    if days < 365 {
+        let months = (days / 30).min(11)
         return months == 1 ? str("1 month") : f"{months} months"
     }
     let years = days / 365

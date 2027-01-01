@@ -262,9 +262,12 @@ pub struct Date {
         if parts.len() != 3 {
             fail f"invalid date '{text}' (expected YYYY-MM-DD)"
         }
-        let y = parts[0].parse_int() else { fail f"invalid year in '{text}'" }
-        let m = parts[1].parse_int() else { fail f"invalid month in '{text}'" }
-        let d = parts[2].parse_int() else { fail f"invalid day in '{text}'" }
+        // Without an end, a year such as 300000000000 would be too large for the milliseconds of a `DateTime`.
+        let y = parse_digits(parts[0], 4, 6) else {
+            fail f"invalid year in '{text}' (expected 4 digits, such as 2026)"
+        }
+        let m = parse_digits(parts[1], 1, 2) else { fail f"invalid month in '{text}'" }
+        let d = parse_digits(parts[2], 1, 2) else { fail f"invalid day in '{text}'" }
         return try Date.new(y, m, d)
     }
 
@@ -470,8 +473,8 @@ pub struct TimeOfDay {
         if parts.len() < 2 || parts.len() > 3 {
             fail f"invalid time '{text}'"
         }
-        let h = parts[0].parse_int() else { fail f"invalid hour in '{text}'" }
-        let m = parts[1].parse_int() else { fail f"invalid minute in '{text}'" }
+        let h = parse_digits(parts[0], 1, 2) else { fail f"invalid hour in '{text}'" }
+        let m = parse_digits(parts[1], 1, 2) else { fail f"invalid minute in '{text}'" }
         let mut sec = 0
         let mut ms = 0
         if parts.len() == 3 {
@@ -479,10 +482,10 @@ pub struct TimeOfDay {
             if let dot = sec_part.find(".") {
                 let whole = sec_part.slice(0, dot) else ""
                 let frac = sec_part.slice(dot + 1, sec_part.len()) else ""
-                sec = whole.parse_int() else { fail f"invalid second in '{text}'" }
+                sec = parse_digits(whole, 1, 2) else { fail f"invalid second in '{text}'" }
                 ms = try parse_millis(frac)
             } else {
-                sec = sec_part.parse_int() else { fail f"invalid second in '{text}'" }
+                sec = parse_digits(sec_part, 1, 2) else { fail f"invalid second in '{text}'" }
             }
         }
         return try TimeOfDay.new(h, m, sec, ms)
@@ -507,6 +510,23 @@ pub struct TimeOfDay {
 
 impl Debug for TimeOfDay {
     fn string(&self) -> str { return self.to_iso() }
+}
+
+/// Reads a number that has only digits, and not fewer than `least` or more than `most` of them. `parse_int` would also take
+/// a sign, as in `2026-+1-+1`.
+fn parse_digits(text: &str, least: usize, most: usize) -> int? {
+    if text.len() < least || text.len() > most { return none }
+    for b in text.bytes() {
+        if b < '0' || b > '9' { return none }
+    }
+    return text.parse_int()
+}
+
+/// How many bytes the character has that starts with this byte.
+fn char_len(first: u8) -> usize {
+    if first >= 0xf0 { return 4 }
+    if first >= 0xe0 { return 3 }
+    return first >= 0xc0 ? 2 : 1
 }
 
 fn parse_millis(frac: &str) -> int fails str {
