@@ -127,19 +127,25 @@ pub struct DateTime {
 
     /// Creates a UTC `DateTime` from Unix epoch seconds.
     pub fn from_unix_secs(unix_secs: int) -> DateTime {
-        return DateTime(unix_ms: unix_secs * MS_PER_SECOND, offset: Offset.utc())
+        return DateTime(unix_ms: unix_secs.saturating_mul(MS_PER_SECOND), offset: Offset.utc())
     }
 
     /// Creates a `DateTime` from calendar `Date`, `TimeOfDay`, and `Offset`.
     pub fn from_parts(date: Date, tod: TimeOfDay, offset: Offset) -> DateTime {
-        let local_ms = date.to_unix_days() * MS_PER_DAY + tod.to_ms()
-        let utc_ms = local_ms - offset.minutes * MS_PER_MINUTE
+        // The first day that can be reached doesn't start within the numbers, only its end is there. So count from the end of it.
+        let days = date.to_unix_days()
+        let back = days < 0 ? 1 : 0
+        let local_ms = (days + back)
+            .saturating_mul(MS_PER_DAY)
+            .saturating_add(tod.to_ms() - back * MS_PER_DAY)
+        let utc_ms = local_ms.saturating_sub(offset.minutes * MS_PER_MINUTE)
         return DateTime(unix_ms: utc_ms, offset: offset)
     }
 
     /// Parses an RFC 3339 / ISO 8601 timestamp (`"2026-12-29T19:30:00Z"`, `"2026-12-29T14:30:00-05:00"`)
     /// or a bare date (`"2026-12-29"`, interpreted as midnight UTC).
     pub fn parse(text: &str) -> DateTime fails str {
+        if let at = short_parse(text) { return at }
         let s = text.trim()
         let sep = if let t = s.find("T") {
             t
@@ -269,7 +275,7 @@ pub struct DateTime {
                 }
             }
             if prest.starts_with("YYYY") {
-                year = try read_digits_exact(text, &mut ti, 4)
+                year = try read_year(text, &mut ti)
                 pi += 4
             } else if prest.starts_with("YY") {
                 let yy = try read_digits_exact(text, &mut ti, 2)
@@ -390,34 +396,21 @@ pub struct DateTime {
     }
 
     fn local_ms(&self) -> int {
-        return self.unix_ms + self.offset.minutes * MS_PER_MINUTE
+        return self.unix_ms.saturating_add(self.offset.minutes * MS_PER_MINUTE)
     }
 
     /// Returns the local calendar `Date` in this timestamp's offset.
     pub fn date(&self) -> Date {
         let local = self.local_ms()
-        let mut days = local / MS_PER_DAY
-        let rem = local % MS_PER_DAY
-        if rem < 0 {
-            days -= 1
+        if local >= SHORT_FIRST_MS && local <= SHORT_LAST_MS {
+            return short_date((local + SHORT_START_MS) as u64 / 86_400_000u64)
         }
-        return Date.from_unix_days(days)
+        return Date.from_unix_days(Moment.of(local).day)
     }
 
     /// Returns the local `TimeOfDay` in this timestamp's offset.
     pub fn time(&self) -> TimeOfDay {
-        let local = self.local_ms()
-        let mut rem = local % MS_PER_DAY
-        if rem < 0 {
-            rem += MS_PER_DAY
-        }
-        let h = rem / MS_PER_HOUR
-        rem %= MS_PER_HOUR
-        let m = rem / MS_PER_MINUTE
-        rem %= MS_PER_MINUTE
-        let s = rem / MS_PER_SECOND
-        let ms = rem % MS_PER_SECOND
-        return TimeOfDay(hour: h, minute: m, second: s, ms: ms)
+        return Moment.of(self.local_ms()).time()
     }
 
     /// Returns whole seconds since the Unix epoch (truncated toward zero).
@@ -539,12 +532,12 @@ pub struct DateTime {
 
     /// Adds `d` (at millisecond precision) to this instant, preserving `offset`.
     pub fn add(&self, d: &Duration) -> DateTime {
-        return DateTime(unix_ms: self.unix_ms + d.as_ms(), offset: self.offset.copy())
+        return DateTime(unix_ms: self.unix_ms.saturating_add(d.as_ms()), offset: self.offset.copy())
     }
 
     /// Subtracts `d` (at millisecond precision) from this instant, preserving `offset`.
     pub fn sub(&self, d: &Duration) -> DateTime {
-        return DateTime(unix_ms: self.unix_ms - d.as_ms(), offset: self.offset.copy())
+        return DateTime(unix_ms: self.unix_ms.saturating_sub(d.as_ms()), offset: self.offset.copy())
     }
 
     /// Value-taking shorthand for `add`: `dt.plus(time.hours(2))`.
@@ -569,9 +562,7 @@ pub struct DateTime {
 
     /// Returns `self - other` as a signed `Duration`.
     pub fn diff(&self, other: &DateTime) -> Duration {
-        let ms = self.unix_ms - other.unix_ms
-        let most = int.max / NS_PER_MS
-        return Duration.from_ms(ms.clamp(-most, most))
+        return Duration.from_ms(self.unix_ms.saturating_sub(other.unix_ms))
     }
 
     /// Compares two instants by Unix timestamp, returning `-1`, `0`, or `1`.
@@ -611,23 +602,29 @@ pub struct DateTime {
 
     /// Formats a human-readable relative string compared to `now` (`"3 minutes ago"`, `"in 2 days"`).
     pub fn relative_to(&self, now: &DateTime) -> str {
-        return relative_secs((self.unix_ms - now.unix_ms) / MS_PER_SECOND)
+        return relative_secs(self.unix_ms.saturating_sub(now.unix_ms) / MS_PER_SECOND)
     }
 
     /// Formats the timestamp as RFC 3339 / ISO 8601 (`YYYY-MM-DDTHH:MM:SS[.sss](Z|±HH:MM)`).
     pub fn to_rfc3339(&self) -> str {
-        let d = self.date()
-        let t = self.time()
-        return f"{d.to_iso()}T{t.to_iso()}{self.offset.to_iso()}"
+        let moment = Moment.of(self.local_ms())
+        let d = Date.from_unix_days(moment.day)
+        let t = moment.time()
+        if !has_four_digits(d.year) { return f"{d.to_iso()}T{t.to_iso()}{self.offset.to_iso()}" }
+        return short_iso(&d, &t, self.offset.minutes)
     }
 
     /// Formats the timestamp as RFC 2822 / RFC 5322 email date (e.g. `"Tue, 29 Dec 2026 14:30:45 -0500"`).
     pub fn to_rfc2822(&self) -> str {
-        let d = self.date()
-        let t = self.time()
+        let moment = Moment.of(self.local_ms())
+        let d = Date.from_unix_days(moment.day)
+        let t = moment.time()
         let wd = d.weekday().short_name()
         let mon = month_short_name(d.month)
-        return f"{wd}, {d.day:02} {mon} {d.year:04} {t.hour:02}:{t.minute:02}:{t.second:02} {self.offset.to_rfc2822()}"
+        if has_four_digits(d.year) {
+            return short_rfc2822(moment.weekday(), &d, &t, self.offset.minutes)
+        }
+        return f"{wd}, {d.day:02} {mon} {year_text(d.year)} {t.hour:02}:{t.minute:02}:{t.second:02} {self.offset.to_rfc2822()}"
     }
 
     /// Formats the instant as an RFC 9110 HTTP GMT date header (e.g. `"Tue, 29 Dec 2026 19:30:00 GMT"`).
@@ -647,91 +644,79 @@ pub struct DateTime {
     /// // Tue, Dec 29, 2026 at 2:30 PM -05:00
     /// ```
     pub fn format(&self, pattern: &str) -> str {
-        let d = self.date()
-        let t = self.time()
-        let wd = d.weekday()
-        let h12 = t.hour % 12 == 0 ? 12 : t.hour % 12
-        let is_pm = t.hour >= 12
-
+        let moment = Moment.of(self.local_ms())
+        let d = Date.from_unix_days(moment.day)
+        let t = moment.time()
+        let bytes = pattern.bytes()
+        let n = bytes.len()
         let mut out = str("")
+        out.reserve(n + 16)
         let mut i = 0usize
-        let n = pattern.len()
         while i < n {
-            let rest = pattern.slice(i, n) else ""
-            if rest.starts_with("[") {
-                if let close = rest.find("]") {
-                    out.push_str(rest.slice(1, close) else "")
-                    i += close + 1
-                    continue
+            let first = bytes[i]
+            // How often this letter comes here, up to four times.
+            let mut times = 1usize
+            while times < 4 && i + times < n && bytes[i + times] == first { times += 1 }
+            let mut used = times.min(2)
+            if first == 'Y' && times == 4 {
+                if has_four_digits(d.year) {
+                    push_two(&mut out, d.year / 100, false)
+                    push_two(&mut out, d.year % 100, false)
+                } else {
+                    out.push_str(&year_text(d.year))
                 }
-            }
-            if rest.starts_with("YYYY") {
-                out.push_str(&f"{d.year:04}")
-                i += 4
-            } else if rest.starts_with("YY") {
-                let yy = (d.year % 100).abs()
-                out.push_str(&f"{yy:02}")
-                i += 2
-            } else if rest.starts_with("MMMM") {
-                out.push_str(month_name(d.month))
-                i += 4
-            } else if rest.starts_with("MMM") {
-                out.push_str(month_short_name(d.month))
-                i += 3
-            } else if rest.starts_with("MM") {
-                out.push_str(&f"{d.month:02}")
-                i += 2
-            } else if rest.starts_with("M") {
-                out.push_str(&f"{d.month}")
-                i += 1
-            } else if rest.starts_with("DD") {
-                out.push_str(&f"{d.day:02}")
-                i += 2
-            } else if rest.starts_with("D") {
-                out.push_str(&f"{d.day}")
-                i += 1
-            } else if rest.starts_with("dddd") {
-                out.push_str(wd.name())
-                i += 4
-            } else if rest.starts_with("ddd") {
-                out.push_str(wd.short_name())
-                i += 3
-            } else if rest.starts_with("HH") {
-                out.push_str(&f"{t.hour:02}")
-                i += 2
-            } else if rest.starts_with("H") {
-                out.push_str(&f"{t.hour}")
-                i += 1
-            } else if rest.starts_with("hh") {
-                out.push_str(&f"{h12:02}")
-                i += 2
-            } else if rest.starts_with("h") {
-                out.push_str(&f"{h12}")
-                i += 1
-            } else if rest.starts_with("mm") {
-                out.push_str(&f"{t.minute:02}")
-                i += 2
-            } else if rest.starts_with("ss") {
-                out.push_str(&f"{t.second:02}")
-                i += 2
-            } else if rest.starts_with("SSS") {
-                out.push_str(&f"{t.ms:03}")
-                i += 3
-            } else if rest.starts_with("A") {
-                out.push_str(is_pm ? "PM" : "AM")
-                i += 1
-            } else if rest.starts_with("a") {
-                out.push_str(is_pm ? "pm" : "am")
-                i += 1
-            } else if rest.starts_with("Z") {
+                used = 4
+            } else if first == 'Y' && times >= 2 {
+                push_two(&mut out, (d.year % 100).abs(), false)
+            } else if first == 'M' && times >= 3 {
+                out.push_str(times == 4 ? month_name(d.month) : month_short_name(d.month))
+                used = times
+            } else if first == 'M' {
+                push_two(&mut out, d.month, times == 1)
+            } else if first == 'D' {
+                push_two(&mut out, d.day, times == 1)
+            } else if first == 'd' && times >= 3 {
+                let day = moment.weekday()
+                out.push_str(times == 4 ? day.name() : day.short_name())
+                used = times
+            } else if first == 'H' {
+                push_two(&mut out, t.hour, times == 1)
+            } else if first == 'h' {
+                push_two(&mut out, t.hour % 12 == 0 ? 12 : t.hour % 12, times == 1)
+            } else if first == 'm' && times >= 2 {
+                push_two(&mut out, t.minute, false)
+            } else if first == 's' && times >= 2 {
+                push_two(&mut out, t.second, false)
+            } else if first == 'S' && times >= 3 {
+                out.push(('0' + (t.ms / 100) as u8) as char)
+                push_two(&mut out, t.ms % 100, false)
+                used = 3
+            } else if first == 'A' {
+                out.push_str(t.hour >= 12 ? "PM" : "AM")
+                used = 1
+            } else if first == 'a' {
+                out.push_str(t.hour >= 12 ? "pm" : "am")
+                used = 1
+            } else if first == 'Z' {
                 out.push_str(&self.offset.to_iso())
-                i += 1
+                used = 1
+            } else if first < 128u8 {
+                used = 1
+                if first == '[' {
+                    let rest = pattern.slice(i + 1, n) else ""
+                    if let close = rest.find("]") {
+                        out.push_str(rest.slice(0, close) else "")
+                        i += close + 2
+                        continue
+                    }
+                }
+                out.push(first as char)
             } else {
                 // A whole character, which can have several bytes, such as `–` or `年`.
-                let size = char_len(pattern.bytes()[i])
-                out.push_str(pattern.slice(i, i + size) else "")
-                i += size
+                used = char_len(first)
+                out.push_str(pattern.slice(i, i + used) else "")
             }
+            i += used
         }
         return out
     }
@@ -755,6 +740,15 @@ fn parse_rfc2822_tz(tok: &str) -> Offset fails str {
     if up == "PST" { return Offset(minutes: -480) }
     if up == "PDT" { return Offset(minutes: -420) }
     return try Offset.parse(tok)
+}
+
+/// Four digits, or a sign and up to nine of them, as `year_text` writes it.
+fn read_year(text: &str, pos: &mut usize) -> int fails str {
+    let sign = *pos < text.len() ? text.bytes()[*pos] : 0u8
+    if sign != '+' && sign != '-' { return try read_digits_exact(text, pos, 4) }
+    *pos += 1
+    let digits = try read_digits_range(text, pos, 4, 9)
+    return sign == '-' ? -digits : digits
 }
 
 fn read_digits_exact(text: &str, pos: &mut usize, count: usize) -> int fails str {

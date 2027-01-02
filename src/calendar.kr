@@ -108,7 +108,7 @@ pub struct IsoWeek {
 
     /// Formats the week date in ISO 8601 form (`YYYY-Www-D`).
     pub fn to_iso(&self) -> str {
-        return f"{self.year:04}-W{self.week:02}-{self.weekday.iso_number()}"
+        return f"{year_text(self.year)}-W{self.week:02}-{self.weekday.iso_number()}"
     }
 }
 
@@ -225,6 +225,9 @@ pub struct Date {
     /// Validates `year`, `month`, and `day` and constructs a `Date`.
     /// Fails if `month` is outside `1`..=`12` or `day` is invalid for that month and year.
     pub fn new(year: int, month: int, day: int) -> Date fails str {
+        if year < -MOST_YEAR || year > MOST_YEAR {
+            fail f"invalid year {year} (it has to be between -{MOST_YEAR} and {MOST_YEAR})"
+        }
         if month < 1 || month > 12 {
             fail f"invalid month {month}"
         }
@@ -255,17 +258,22 @@ pub struct Date {
         return w1_mon.add_days((week - 1) * 7 + (weekday.iso_number() - 1))
     }
 
-    /// Parses an ISO 8601 date (`YYYY-MM-DD`).
+    /// Parses an ISO 8601 date (`YYYY-MM-DD`). Years below 0 and above 9999 have a sign, as in `+12026-01-01`.
     pub fn parse(text: &str) -> Date fails str {
+        if text.len() == 10 {
+            if let date = short_parse_date(text.bytes()) { return date }
+        }
         let s = text.trim()
-        let parts = s.split("-")
+        let is_negative = s.starts_with("-")
+        let has_sign = is_negative || s.starts_with("+")
+        let parts = (has_sign ? s[1..] : s).split("-")
         if parts.len() != 3 {
             fail f"invalid date '{text}' (expected YYYY-MM-DD)"
         }
-        // Without an end, a year such as 300000000000 would be too large for the milliseconds of a `DateTime`.
-        let y = parse_digits(parts[0], 4, 6) else {
+        let digits = parse_digits(parts[0], 4, has_sign ? 9 : 6) else {
             fail f"invalid year in '{text}' (expected 4 digits, such as 2026)"
         }
+        let y = is_negative ? -digits : digits
         let m = parse_digits(parts[1], 1, 2) else { fail f"invalid month in '{text}'" }
         let d = parse_digits(parts[2], 1, 2) else { fail f"invalid day in '{text}'" }
         return try Date.new(y, m, d)
@@ -273,7 +281,8 @@ pub struct Date {
 
     /// Converts days since 1970-01-01 (can be negative) to a `Date` using Hinnant's algorithm.
     pub fn from_unix_days(z: int) -> Date {
-        let z2 = z + 719468
+        if z >= SHORT_FIRST && z <= SHORT_LAST { return short_date((z + SHORT_START) as u64) }
+        let z2 = z.clamp(-MOST_DAYS, MOST_DAYS) + 719468
         let era = (z2 >= 0 ? z2 : z2 - 146096) / 146097
         let doe = z2 - era * 146097
         let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
@@ -288,6 +297,9 @@ pub struct Date {
 
     /// Returns days since 1970-01-01 (negative for earlier dates).
     pub fn to_unix_days(&self) -> int {
+        if self.year >= -32_000 && self.year <= 2_700_000 && self.month >= 1 && self.month <= 12 {
+            return short_days(self.year, self.month, self.day)
+        }
         let y = self.month <= 2 ? self.year - 1 : self.year
         let era = (y >= 0 ? y : y - 399) / 400
         let yoe = y - era * 400
@@ -370,13 +382,14 @@ pub struct Date {
     }
 
     /// Returns a new `Date` shifted by `days` (positive for later, negative for earlier).
+    /// It never goes beyond the years that fit, 292 million before and after 0.
     pub fn add_days(&self, days: int) -> Date {
-        return Date.from_unix_days(self.to_unix_days() + days)
+        return Date.from_unix_days(self.to_unix_days() + days.clamp(-MOST_DAYS, MOST_DAYS))
     }
 
     /// Adds `months` (positive or negative), clamping end-of-month days (e.g. Jan 31 + 1 month -> Feb 28/29).
     pub fn add_months(&self, months: int) -> Date {
-        let total = self.year * 12 + (self.month - 1) + months
+        let total = self.year * 12 + (self.month - 1) + months.clamp(-MOST_DAYS, MOST_DAYS)
         let mut y = total / 12
         let mut m0 = total % 12
         if m0 < 0 {
@@ -384,13 +397,14 @@ pub struct Date {
             y -= 1
         }
         let m = m0 + 1
+        y = y.clamp(-MOST_YEAR, MOST_YEAR)
         let d = self.day.min(days_in_month(y, m))
         return Date(year: y, month: m, day: d)
     }
 
     /// Adds `years` (positive or negative), clamping February 29 to February 28 in non-leap years.
     pub fn add_years(&self, years: int) -> Date {
-        let y = self.year + years
+        let y = (self.year + years.clamp(-MOST_DAYS, MOST_DAYS)).clamp(-MOST_YEAR, MOST_YEAR)
         let d = self.day.min(days_in_month(y, self.month))
         return Date(year: y, month: self.month, day: d)
     }
@@ -421,7 +435,8 @@ pub struct Date {
 
     /// Formats the date as an ISO 8601 string (`YYYY-MM-DD`).
     pub fn to_iso(&self) -> str {
-        return f"{self.year:04}-{self.month:02}-{self.day:02}"
+        if has_four_digits(self.year) { return f"{self.year:04}-{self.month:02}-{self.day:02}" }
+        return f"{year_text(self.year)}-{self.month:02}-{self.day:02}"
     }
 }
 
@@ -510,6 +525,18 @@ pub struct TimeOfDay {
 
 impl Debug for TimeOfDay {
     fn string(&self) -> str { return self.to_iso() }
+}
+
+/// A `DateTime` counts milliseconds, and these are the years and days that it can reach with them, rounded up.
+const MOST_YEAR: int = 292_279_000
+const MOST_DAYS: int = 106_752_000_000
+
+fn has_four_digits(year: int) -> bool { return year >= 0 && year <= 9999 }
+
+/// A year with four digits. Below 0 and above 9999 it gets a sign and as many digits as it needs, as ISO 8601 says.
+fn year_text(year: int) -> str {
+    if has_four_digits(year) { return f"{year:04}" }
+    return year < 0 ? f"-{-year:04}" : f"+{year}"
 }
 
 /// Reads a number that has only digits, and not fewer than `least` or more than `most` of them. `parse_int` would also take

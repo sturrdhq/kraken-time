@@ -1,0 +1,237 @@
+// The ways that most dates take. Each of them gives the same as the general one, or `none` if the general one has to look at it.
+
+/// Days since 1970 that fit into the short calculation: about the years -32000 to 2700000.
+const SHORT_FIRST: int = -12_000_000
+const SHORT_LAST: int = 1_000_000_000
+
+/// The days from the 1st of March of the year -32800 to 1970, and the same in milliseconds.
+const SHORT_START: int = 12_699_422
+const SHORT_START_MS: int = 1_097_230_060_800_000
+const SHORT_FIRST_MS: int = -1_036_800_000_000_000
+const SHORT_LAST_MS: int = 86_400_000_000_000_000
+
+/// Neri and Schneider, "Euclidean affine functions and their application to calendar algorithms" (2022), figure 12. It counts from
+/// the 1st of March of the year -32800, so that nothing is below 0, and a leap day is the last one of its year.
+fn short_date(days: u64) -> Date {
+    let n = days * 4u64 + 3u64
+    let century = n / 146_097u64
+    let in_century = (n % 146_097u64) | 3u64
+    let product = in_century * 2_939_745u64
+    let day_of_year = (product & 0xffff_ffffu64) / 11_758_980u64
+    let m = day_of_year * 2141u64 + 197_913u64
+    let is_next_year = day_of_year >= 306u64
+    let year = (century * 100u64 + (product >> 32u64)) as int - 32_800
+    let month = (m >> 16u64) as int
+    return Date(
+        year: is_next_year ? year + 1 : year,
+        month: is_next_year ? month - 12 : month,
+        day: ((m & 0xffffu64) / 2141u64) as int + 1,
+    )
+}
+
+/// A day, and the milliseconds since it began.
+struct Moment {
+    /// Days since 1970.
+    day: int
+    ms: int
+
+    fn of(local_ms: int) -> Moment {
+        if local_ms >= SHORT_FIRST_MS && local_ms <= SHORT_LAST_MS {
+            let all = (local_ms + SHORT_START_MS) as u64
+            let days = all / 86_400_000u64
+            return Moment(day: days as int - SHORT_START, ms: (all - days * 86_400_000u64) as int)
+        }
+        let rest = local_ms % MS_PER_DAY
+        let back = rest < 0 ? 1 : 0
+        return Moment(day: local_ms / MS_PER_DAY - back, ms: rest + back * MS_PER_DAY)
+    }
+
+    fn time(&self) -> TimeOfDay {
+        let ms = self.ms as u64
+        let seconds = ms / 1000u64
+        let minutes = seconds / 60u64
+        return TimeOfDay(
+            hour: (minutes / 60u64) as int,
+            minute: (minutes % 60u64) as int,
+            second: (seconds % 60u64) as int,
+            ms: (ms % 1000u64) as int,
+        )
+    }
+
+    /// 1970-01-01 was a Thursday.
+    fn weekday(&self) -> Weekday {
+        let from_monday = (self.day + 3) % 7
+        return Weekday.from_iso_number(
+            (from_monday < 0 ? from_monday + 7 : from_monday) + 1,
+        ) else Weekday.Monday
+    }
+}
+
+/// The way back, figure 13 of the same paper. For the years -32000 to 2700000.
+fn short_days(year: int, month: int, day: int) -> int {
+    let is_early = month <= 2
+    let y = (year + (is_early ? 32_799 : 32_800)) as u64
+    let m = (is_early ? month + 12 : month) as u64
+    let century = y / 100u64
+    return (y * 1461u64 / 4u64 - century + century / 4u64 + (m * 979u64 - 2919u64) / 32u64) as int +
+        day -
+        12_699_423
+}
+
+/// `YYYY-MM-DD`, where eight digits and signs are looked at together. In `x`, each digit is its number and each `-` is 0.
+fn short_parse_date(bytes: &[u8]) -> Date? {
+    if bytes.len() < 10 { return none }
+    let x = bytes.read_u64_le(0) ^ 0x2d30_302d_3030_3030u64
+    let tens = bytes[8] ^ '0'
+    let ones = bytes[9] ^ '0'
+    // A digit that isn't one, or a sign that isn't `-`, gets its highest bit.
+    let wrong = (x.wrapping_add(0x7f76_767f_7676_7676u64) | x) & 0x8080_8080_8080_8080u64
+    if wrong != 0u64 || tens > 9u8 || ones > 9u8 { return none }
+    let pairs = x.wrapping_mul(10u64).wrapping_add(x >> 8u64)
+    let year = (pairs & 0xffu64) as int * 100 + ((pairs >> 16u64) & 0xffu64) as int
+    let month = ((pairs >> 40u64) & 0xffu64) as int
+    let day = tens as int * 10 + ones as int
+    if month < 1 || month > 12 || day < 1 || (day > 28 && day > days_in_month(year, month)) {
+        return none
+    }
+    return Date(year: year, month: month, day: day)
+}
+
+/// `YYYY-MM-DDTHH:MM:SS`, with up to nine digits behind a dot, and then `Z` or an offset such as `+05:30`.
+fn short_parse(text: &str) -> DateTime? {
+    let bytes = text.bytes()
+    let size = bytes.len() as int
+    if size < 20 || size > 35 { return none }
+    let date = short_parse_date(bytes) else { return none }
+    let between = bytes[10]
+    if between != 'T' && between != 't' && between != ' ' { return none }
+    let x = bytes.read_u64_le(11) ^ 0x3030_3a30_303a_3030u64
+    let wrong = (x.wrapping_add(0x7676_7f76_767f_7676u64) | x) & 0x8080_8080_8080_8080u64
+    if wrong != 0u64 { return none }
+    let pairs = x.wrapping_mul(10u64).wrapping_add(x >> 8u64)
+    let hour = (pairs & 0xffu64) as int
+    let minute = ((pairs >> 24u64) & 0xffu64) as int
+    let second = ((pairs >> 48u64) & 0xffu64) as int
+    if hour > 23 || minute > 59 || second > 59 { return none }
+
+    let mut at = 19
+    let mut ms = 0
+    if bytes[at] == '.' {
+        let mut worth = 100
+        at += 1
+        while at < size && bytes[at] >= '0' && bytes[at] <= '9' {
+            ms += (bytes[at] - '0') as int * worth
+            worth /= 10
+            at += 1
+        }
+        if at == 20 || at >= size { return none }
+    }
+    let mut offset = 0
+    let sign = bytes[at]
+    if sign == '+' || sign == '-' {
+        if size != at + 6 || bytes[at + 3] != ':' { return none }
+        let a = bytes[at + 1] ^ '0'
+        let b = bytes[at + 2] ^ '0'
+        let c = bytes[at + 4] ^ '0'
+        let d = bytes[at + 5] ^ '0'
+        if a > 9u8 || b > 9u8 || c > 5u8 || d > 9u8 { return none }
+        let hours = a as int * 10 + b as int
+        if hours > 23 { return none }
+        offset = hours * 60 + c as int * 10 + d as int
+        if sign == '-' { offset = -offset }
+    } else if (sign != 'Z' && sign != 'z') || size != at + 1 {
+        return none
+    }
+    let seconds = (short_days(date.year, date.month, date.day) * 1440 +
+        hour * 60 +
+        minute -
+        offset) *
+        60 +
+        second
+    return DateTime(unix_ms: seconds * 1000 + ms, offset: Offset(minutes: offset))
+}
+
+fn put_two(out: &mut [u8; 64], at: usize, n: int) {
+    let n = n as u32
+    out[at] = '0' + (n / 10u32 % 10u32) as u8
+    out[at + 1] = '0' + (n % 10u32) as u8
+}
+
+fn put_date(out: &mut [u8; 64], d: &Date) {
+    put_two(out, 0, d.year / 100)
+    put_two(out, 2, d.year % 100)
+    out[4] = '-'
+    put_two(out, 5, d.month)
+    out[7] = '-'
+    put_two(out, 8, d.day)
+}
+
+fn put_time(out: &mut [u8; 64], at: usize, t: &TimeOfDay) {
+    put_two(out, at, t.hour)
+    out[at + 2] = ':'
+    put_two(out, at + 3, t.minute)
+    out[at + 5] = ':'
+    put_two(out, at + 6, t.second)
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.sss](Z|+HH:MM)` for a year with four digits.
+fn short_iso(d: &Date, t: &TimeOfDay, offset: int) -> str {
+    let mut out = [0u8; 64]
+    put_date(&mut out, d)
+    out[10] = 'T'
+    put_time(&mut out, 11, t)
+    let mut at = 19usize
+    if t.ms != 0 {
+        out[19] = '.'
+        out[20] = '0' + (t.ms / 100) as u8
+        put_two(&mut out, 21, t.ms % 100)
+        at = 23
+    }
+    if offset == 0 {
+        out[at] = 'Z'
+        at += 1
+    } else {
+        out[at] = offset < 0 ? '-' : '+'
+        put_two(&mut out, at + 1, offset.abs() / 60)
+        out[at + 3] = ':'
+        put_two(&mut out, at + 4, offset.abs() % 60)
+        at += 6
+    }
+    return (out[0..at].text() else "").copy()
+}
+
+/// `Tue, 29 Dec 2026 14:30:45 -0500` for a year with four digits. Both names have three letters.
+fn short_rfc2822(day: Weekday, d: &Date, t: &TimeOfDay, offset: int) -> str {
+    let mut out = [0u8; 64]
+    put_three(&mut out, 0, day.short_name())
+    out[3] = ','
+    out[4] = ' '
+    put_two(&mut out, 5, d.day)
+    out[7] = ' '
+    put_three(&mut out, 8, month_short_name(d.month))
+    out[11] = ' '
+    put_two(&mut out, 12, d.year / 100)
+    put_two(&mut out, 14, d.year % 100)
+    out[16] = ' '
+    put_time(&mut out, 17, t)
+    out[25] = ' '
+    out[26] = offset < 0 ? '-' : '+'
+    put_two(&mut out, 27, offset.abs() / 60)
+    put_two(&mut out, 29, offset.abs() % 60)
+    return (out[0..31].text() else "").copy()
+}
+
+fn put_three(out: &mut [u8; 64], at: usize, name: &str) {
+    let bytes = name.bytes()
+    if bytes.len() != 3 { return }
+    out[at] = bytes[0]
+    out[at + 1] = bytes[1]
+    out[at + 2] = bytes[2]
+}
+
+/// Adds `n` with two digits, or with one if it's short and below 10.
+fn push_two(out: &mut str, n: int, is_short: bool) {
+    let n = n as u32
+    if n > 9u32 || !is_short { out.push(('0' + (n / 10u32 % 10u32) as u8) as char) }
+    out.push(('0' + (n % 10u32) as u8) as char)
+}

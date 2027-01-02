@@ -725,3 +725,69 @@ test "time zones as PostgreSQL and mail programs write them" {
 test "seconds with a fraction are rounded" {
     assert(Duration.from_secs_f64(2.3).as_ns() == 2300000000)
 }
+
+fn far_years() fails str {
+    for text in &[
+        "-0001-02-28", "+10000-01-01", "-292278999-12-31", "+292278999-01-01", "0000-02-29",
+        "9999-12-31",
+    ] {
+        assert((try Date.parse(text)).to_iso() == *text, text)
+    }
+    for text in &["2026-01-01T00:00:00Z", "+12026-03-04T05:06:07+05:30", "-0044-03-15T12:00:00Z"] {
+        let at = try time.parse(text)
+        assert(at.iso() == *text, text)
+        let pattern = "ddd, YYYY/MM/DD HH:mm:ss Z"
+        assert((try time.parse_format(&at.format(pattern), pattern)).unix_ms == at.unix_ms, text)
+    }
+    for text in &[
+        "+1-01-01", "-44-03-15", "+-2026-01-01", "--2026-01-01", "+1234567890-01-01",
+        "-292279001-01-01", "+", "-",
+    ] {
+        let _ = Date.parse(text) else _ { continue }
+        assert(false, text)
+    }
+}
+
+test "years below 0 and above 9999 are written with a sign, and read back" {
+    far_years() else err { assert(false, err) }
+}
+
+test "numbers that are too large stop at the end, and never end the program" {
+    let far = [
+        int.min,
+        int.min + 1,
+        -9_000_000_000_000_000_000,
+        -1,
+        0,
+        1,
+        9_000_000_000_000_000_000,
+        int.max,
+    ]
+    for a in far {
+        let at = time.unix_ms(a)
+        // Everything between has its own date.
+        let back = DateTime.from_parts(at.date(), at.time(), Offset.utc())
+        assert(back.unix_ms == at.unix_ms, f"{a}: {back.unix_ms}")
+        let _ = f"{at.iso()} {at.to_rfc2822()} {at.to_http_date()} {at.iso_week().to_iso()} {at.ago()}"
+        let _ = time.unix(a).iso()
+        let _ = f"{at.end_of_month().iso()} {at.start_of_week().iso()} {at.start_of_year().iso()} {at.end_of_day().iso()}"
+        for b in far {
+            let _ = at.plus(Duration.from_ms(b)).minus(Duration.from_weeks(b)).iso()
+            let _ = at.diff(&time.unix_ms(b)).to_string()
+            let _ = at.relative_to(&time.unix_ms(b))
+            let date = at.date().add_days(b).add_months(b).add_years(b)
+            assert(
+                date.year.abs() <= 292_279_000 &&
+                    date.month >= 1 &&
+                    date.month <= 12 &&
+                    date.day >= 1,
+            )
+            let long = Duration
+                .from_secs(a)
+                .add(&Duration.from_mins(b))
+                .sub(&Duration.from_hours(a))
+                .scale(b)
+            let _ = f"{long.abs().to_string()} {long.negate().to_string()} {(long.div(-1) else Duration.from_days(b)).to_string()}"
+        }
+    }
+}
