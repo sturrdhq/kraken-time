@@ -791,3 +791,21 @@ test "numbers that are too large stop at the end, and never end the program" {
         }
     }
 }
+
+test "an offset that was set by hand isn't cut" {
+    let at = DateTime.parse("2026-01-01T00:00:00Z") else err {
+        assert(false, err)
+        return
+    }
+    let far = at.in_offset(Offset(minutes: 6000))
+    assert(far.to_rfc3339() == "2026-01-05T04:00:00+100:00", far.to_rfc3339())
+    assert(far.to_rfc2822() == "Mon, 05 Jan 2026 04:00:00 +10000", far.to_rfc2822())
+    assert(far.format("Z") == "+100:00", far.format("Z"))
+    let day = at.in_offset(Offset(minutes: -1439))
+    assert(day.to_rfc3339() == "2025-12-31T00:01:00-23:59", day.to_rfc3339())
+    // These stop at the end of the numbers, and don't begin again at the other end.
+    for minutes in [int.max, int.min, 200000000000000, -200000000000000] {
+        let odd = at.in_offset(Offset(minutes: minutes))
+        assert((odd.year() > 2026) == (minutes > 0), odd.to_rfc3339())
+    }
+}

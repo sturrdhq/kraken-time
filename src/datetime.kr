@@ -12,6 +12,9 @@ pub struct Offset {
     /// Signed offset from UTC in minutes.
     pub minutes: int
 
+    // Less than a day, as everywhere on earth. But `minutes` can be set to anything.
+    fn is_short(&self) -> bool { return self.minutes >= -1439 && self.minutes <= 1439 }
+
     /// Returns the zero UTC offset (`+00:00`).
     pub fn utc() -> Offset { return Offset(minutes: 0) }
 
@@ -138,7 +141,7 @@ pub struct DateTime {
         let local_ms = (days + back)
             .saturating_mul(MS_PER_DAY)
             .saturating_add(tod.to_ms() - back * MS_PER_DAY)
-        let utc_ms = local_ms.saturating_sub(offset.minutes * MS_PER_MINUTE)
+        let utc_ms = local_ms.saturating_sub(offset.minutes.saturating_mul(MS_PER_MINUTE))
         return DateTime(unix_ms: utc_ms, offset: offset)
     }
 
@@ -396,7 +399,7 @@ pub struct DateTime {
     }
 
     fn local_ms(&self) -> int {
-        return self.unix_ms.saturating_add(self.offset.minutes * MS_PER_MINUTE)
+        return self.unix_ms.saturating_add(self.offset.minutes.saturating_mul(MS_PER_MINUTE))
     }
 
     /// Returns the local calendar `Date` in this timestamp's offset.
@@ -610,7 +613,9 @@ pub struct DateTime {
         let moment = Moment.of(self.local_ms())
         let d = Date.from_unix_days(moment.day)
         let t = moment.time()
-        if !has_four_digits(d.year) { return f"{d.to_iso()}T{t.to_iso()}{self.offset.to_iso()}" }
+        if !has_four_digits(d.year) || !self.offset.is_short() {
+            return f"{d.to_iso()}T{t.to_iso()}{self.offset.to_iso()}"
+        }
         return short_iso(&d, &t, self.offset.minutes)
     }
 
@@ -621,7 +626,7 @@ pub struct DateTime {
         let t = moment.time()
         let wd = d.weekday().short_name()
         let mon = month_short_name(d.month)
-        if has_four_digits(d.year) {
+        if has_four_digits(d.year) && self.offset.is_short() {
             return short_rfc2822(moment.weekday(), &d, &t, self.offset.minutes)
         }
         return f"{wd}, {d.day:02} {mon} {year_text(d.year)} {t.hour:02}:{t.minute:02}:{t.second:02} {self.offset.to_rfc2822()}"
